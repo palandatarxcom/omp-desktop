@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Oh My Pi Desktop — First Run</title>
+<link rel="icon" type="image/png" href="assets/favicon.png" />
+<style>
+:root {
+  --bg:            oklch(0.16 0.01 30);
+  --bg-elevated:   oklch(0.19 0.01 40);
+  --bg-hover:      oklch(0.22 0.01 40);
+  --card:          oklch(0.19 0.01 40);
+  --fg:            oklch(0.85 0.02 90);
+  --fg-muted:      oklch(0.60 0.02 80);
+  --fg-subtle:     oklch(0.48 0.02 70);
+  --primary:       oklch(0.77 0.17 85);
+  --primary-fg:    oklch(0.16 0.01 30);
+  --border:        oklch(0.31 0.01 35);
+  --border-subtle: oklch(0.26 0.01 35);
+  --radius:        0.625rem;
+  --radius-sm:     0.375rem;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, 'Liberation Mono', Menlo, monospace;
+  --status-success: oklch(0.68 0.12 145);
+  --status-error:   oklch(0.65 0.15 30);
+  --header-h: 44px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%; overflow: hidden;
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-sans); font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+
+.app {
+  display: flex; flex-direction: column;
+  height: 100vh;
+}
+
+/* Minimal header (no workspace loaded) */
+.header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 16px; height: var(--header-h);
+  border-bottom: 1px solid var(--border-subtle);
+  -webkit-app-region: drag;
+}
+.header-logo {
+  width: 18px; height: 18px; border-radius: 5px;
+  background: url("assets/favicon.png") center/cover, var(--bg-hover);
+}
+.header-title {
+  font-weight: 600; font-size: 13px; letter-spacing: -0.01em;
+}
+.header-spacer { flex: 1; }
+
+/* Main area centered */
+.main {
+  flex: 1;
+  display: flex; align-items: center; justify-content: center;
+  padding: 40px 24px;
+}
+
+.welcome {
+  max-width: 440px;
+  text-align: center;
+}
+
+.welcome-icon {
+  width: 56px; height: 56px; border-radius: 14px;
+  background: url("assets/icon-512.png") center/cover, var(--bg-hover);
+  margin: 0 auto 20px;
+  box-shadow: 0 8px 24px oklch(0.30 0.10 85 / 0.25);
+}
+
+.welcome-title {
+  font-size: 22px; font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-bottom: 6px;
+}
+.welcome-subtitle {
+  font-size: 14px; color: var(--fg-muted);
+  line-height: 1.5;
+  margin-bottom: 28px;
+}
+
+/* Steps */
+.steps {
+  text-align: left;
+  display: flex; flex-direction: column;
+  gap: 14px;
+  margin-bottom: 28px;
+}
+
+.step {
+  display: flex; gap: 14px;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+}
+
+.step-num {
+  width: 24px; height: 24px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700;
+  flex-shrink: 0;
+}
+.step-num.done {
+  background: oklch(0.25 0.05 145);
+  color: oklch(0.80 0.06 145);
+}
+.step-num.pending {
+  background: var(--bg-hover);
+  color: var(--fg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+.step-num.active {
+  background: var(--primary);
+  color: var(--primary-fg);
+}
+
+.step-body { flex: 1; min-width: 0; }
+.step-title {
+  font-size: 13px; font-weight: 600;
+  color: var(--fg);
+  margin-bottom: 2px;
+}
+.step-desc {
+  font-size: 12px; color: var(--fg-muted);
+  line-height: 1.45;
+}
+
+.step-status {
+  font-size: 11px; font-weight: 500;
+  padding: 2px 8px; border-radius: 99px;
+  align-self: flex-start;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.step-status.ok {
+  background: oklch(0.20 0.04 145);
+  color: oklch(0.75 0.06 145);
+}
+.step-status.found {
+  background: oklch(0.20 0.04 145);
+  color: oklch(0.75 0.06 145);
+}
+.step-status.missing {
+  background: oklch(0.20 0.06 30);
+  color: oklch(0.75 0.08 30);
+}
+
+.step-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+  margin-top: 3px;
+}
+
+/* Primary action button */
+.btn-primary {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 24px;
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: var(--primary-fg);
+  font-size: 14px; font-weight: 600;
+  transition: opacity 0.1s, transform 0.1s;
+}
+.btn-primary:hover { opacity: 0.9; }
+.btn-primary:active { transform: scale(0.98); }
+.btn-primary:disabled {
+  opacity: 0.3; cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.btn-secondary:hover { background: var(--bg-hover); color: var(--fg); }
+
+/* omp detection card */
+.omp-card {
+  margin-top: 16px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  display: flex; align-items: center; gap: 10px;
+}
+.omp-card .dot {
+  width: 8px; height: 8px; border-radius: 50%;
+}
+.omp-card.found .dot { background: var(--status-success); }
+.omp-card.missing .dot { background: var(--status-error); }
+.omp-info { flex: 1; text-align: left; }
+.omp-version {
+  font-size: 13px; font-weight: 500; color: var(--fg);
+}
+.omp-path {
+  font-family: var(--font-mono); font-size: 10.5px;
+  color: var(--fg-subtle); margin-top: 1px;
+}
+.omp-change {
+  font-size: 11px; color: var(--primary);
+  padding: 3px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+
+/* Bottom actions */
+.actions {
+  display: flex; gap: 10px; justify-content: center;
+}
+
+/* Incompatible state variant */
+.incompatible-card {
+  margin-top: 16px;
+  padding: 14px 16px;
+  background: oklch(0.20 0.04 30);
+  border: 1px solid oklch(0.30 0.06 30);
+  border-radius: var(--radius);
+  text-align: left;
+}
+.incompatible-title {
+  font-size: 13px; font-weight: 600;
+  color: oklch(0.75 0.08 30);
+  margin-bottom: 6px;
+  display: flex; align-items: center; gap: 6px;
+}
+.incompatible-body {
+  font-size: 12px; color: var(--fg-muted);
+  line-height: 1.5;
+}
+.incompatible-versions {
+  display: flex; gap: 12px;
+  margin-top: 8px;
+  font-family: var(--font-mono); font-size: 11px;
+}
+.incompatible-versions .vbox {
+  padding: 6px 10px;
+  background: oklch(0.13 0.01 30);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+}
+.incompatible-versions .vlabel {
+  font-size: 9.5px; color: var(--fg-subtle);
+  text-transform: uppercase; letter-spacing: 0.05em;
+  margin-bottom: 2px;
+}
+.incompatible-versions .vval { font-weight: 600; }
+.incompatible-versions .vval.bad { color: oklch(0.75 0.08 30); }
+.incompatible-versions .vval.ok { color: oklch(0.75 0.06 145); }
+
+.variant-toggle {
+  position: fixed; top: 12px; right: 16px;
+  display: flex; gap: 4px; z-index: 999;
+  font-size: 10.5px;
+}
+.variant-toggle button {
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-subtle);
+}
+.variant-toggle button.active {
+  background: var(--bg-hover);
+  color: var(--fg);
+  border-color: var(--border);
+}
+
+.prototype-nav {
+  position: fixed; bottom: 8px; right: 8px;
+  display: flex; gap: 6px; z-index: 999;
+  font-size: 10.5px;
+}
+.prototype-nav a {
+  padding: 3px 8px; border-radius: var(--radius-sm);
+  background: var(--popover); border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.prototype-nav a:hover { color: var(--primary); }
+</style>
+</head>
+<body>
+
+<div class="variant-toggle">
+  <button class="active" onclick="showVariant('found')">omp found</button>
+  <button onclick="showVariant('missing')">omp missing</button>
+  <button onclick="showVariant('incompatible')">incompatible</button>
+</button>
+
+<div class="app">
+  <header class="header">
+    <div class="header-logo"></div>
+    <div class="header-title">Oh My Pi Desktop</div>
+    <div class="header-spacer"></div>
+    <button class="btn-secondary">Settings</button>
+  </header>
+
+  <div class="main">
+
+    <!-- ═══════ VARIANT: omp found ═══════ -->
+    <div class="welcome" id="variant-found">
+      <div class="welcome-icon"></div>
+      <div class="welcome-title">Welcome to Oh My Pi Desktop</div>
+      <div class="welcome-subtitle">
+        A desktop shell for observing and controlling Oh My Pi agent sessions, tool calls, and approvals.
+      </div>
+
+      <div class="steps">
+
+        <div class="step">
+          <div class="step-num done">✓</div>
+          <div class="step-body">
+            <div class="step-title">Locate omp agent</div>
+            <div class="step-desc">Found the Oh My Pi agent binary on your system.</div>
+          </div>
+          <div class="step-status found">v16.3.4</div>
+        </div>
+
+        <div class="omp-card found">
+          <div class="dot"></div>
+          <div class="omp-info">
+            <div class="omp-version">omp 16.3.4</div>
+            <div class="omp-path">/usr/local/bin/omp · ACP protocol v1</div>
+          </div>
+          <div class="omp-change">Change…</div>
+        </div>
+
+        <div class="step" style="margin-top: 4px;">
+          <div class="step-num active">2</div>
+          <div class="step-body">
+            <div class="step-title">Choose a workspace</div>
+            <div class="step-desc">Select a project directory. Each workspace runs its own <code style="font-family:var(--font-mono);font-size:11.5px;background:var(--bg-hover);padding:1px 4px;border-radius:3px;">omp acp</code> child process.</div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="actions">
+        <button class="btn-primary">📁 Open workspace</button>
+      </div>
+    </div>
+
+    <!-- ═══════ VARIANT: omp missing ═══════ -->
+    <div class="welcome" id="variant-missing" style="display:none;">
+      <div class="welcome-icon"></div>
+      <div class="welcome-title">Welcome to Oh My Pi Desktop</div>
+      <div class="welcome-subtitle">
+        A desktop shell for observing and controlling Oh My Pi agent sessions, tool calls, and approvals.
+      </div>
+
+      <div class="steps">
+
+        <div class="step">
+          <div class="step-num pending">!</div>
+          <div class="step-body">
+            <div class="step-title">Locate omp agent</div>
+            <div class="step-desc">Could not find <code style="font-family:var(--font-mono);font-size:11.5px;background:var(--bg-hover);padding:1px 4px;border-radius:3px;">omp</code> on your PATH. Install Oh My Pi or choose a binary manually.</div>
+          </div>
+          <div class="step-status missing">not found</div>
+        </div>
+
+        <div class="omp-card missing">
+          <div class="dot"></div>
+          <div class="omp-info">
+            <div class="omp-version">omp not detected</div>
+            <div class="omp-path">PATH searched: /usr/local/bin, /opt/homebrew/bin, ~/.bun/bin</div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="actions">
+        <button class="btn-secondary">📋 Install instructions</button>
+        <button class="btn-primary">📂 Choose binary…</button>
+      </div>
+    </div>
+
+    <!-- ═══════ VARIANT: incompatible protocol ═══════ -->
+    <div class="welcome" id="variant-incompatible" style="display:none;">
+      <div class="welcome-icon" style="background: oklch(0.30 0.08 30); color: oklch(0.80 0.10 30);">!</div>
+      <div class="welcome-title">Incompatible ACP protocol</div>
+      <div class="welcome-subtitle">
+        The selected omp agent uses an ACP protocol version this GUI does not support.
+      </div>
+
+      <div class="incompatible-card">
+        <div class="incompatible-title">⚠ Version mismatch</div>
+        <div class="incompatible-body">
+          The handshake was stopped before authentication. No session was created. Update Oh My Pi Desktop or select a compatible omp binary.
+        </div>
+        <div class="incompatible-versions">
+          <div class="vbox">
+            <div class="vlabel">GUI supports</div>
+            <div class="vval ok">ACP v1</div>
+          </div>
+          <div class="vbox">
+            <div class="vlabel">Agent returned</div>
+            <div class="vval bad">ACP v2</div>
+          </div>
+          <div class="vbox">
+            <div class="vlabel">Detected omp</div>
+            <div class="vval" style="color:var(--fg);">17.0.0</div>
+          </div>
+        </div>
+        <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--fg-subtle);margin-top:8px;">
+          /usr/local/bin/omp
+        </div>
+      </div>
+
+      <div class="actions" style="margin-top:20px;">
+        <button class="btn-secondary">📄 Read compatibility guide</button>
+        <button class="btn-primary">📂 Choose different binary…</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<nav class="prototype-nav">
+  <a href="index.html">Index</a>
+  <a href="chat.html">Chat</a>
+  <a href="permission.html">Permission</a>
+</nav>
+
+<script>
+function showVariant(name) {
+  document.querySelectorAll('.welcome').forEach(w => w.style.display = 'none');
+  document.getElementById('variant-' + name).style.display = 'block';
+  document.querySelectorAll('.variant-toggle button').forEach(b => b.classList.remove('active'));
+  event.target.classList.add('active');
+}
+</script>
+</body>
+</html>

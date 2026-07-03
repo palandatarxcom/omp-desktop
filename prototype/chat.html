@@ -1,0 +1,1273 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Oh My Pi Desktop — Chat Session</title>
+<link rel="icon" type="image/png" href="assets/favicon.png" />
+<style>
+/* ── Design tokens (from openchamber design-system.css, dark theme) ── */
+:root {
+  --bg:            oklch(0.16 0.01 30);
+  --bg-elevated:   oklch(0.19 0.01 40);
+  --bg-hover:      oklch(0.22 0.01 40);
+  --bg-active:     oklch(0.26 0.01 40);
+  --card:          oklch(0.19 0.01 40);
+  --popover:       oklch(0.24 0.01 40);
+  --fg:            oklch(0.85 0.02 90);
+  --fg-muted:      oklch(0.60 0.02 80);
+  --fg-subtle:     oklch(0.48 0.02 70);
+  --primary:       oklch(0.77 0.17 85);
+  --primary-fg:    oklch(0.16 0.01 30);
+  --border:        oklch(0.31 0.01 35);
+  --border-subtle: oklch(0.26 0.01 35);
+  --radius:        0.625rem;
+  --radius-sm:     0.375rem;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, 'Liberation Mono', Menlo, monospace;
+  --status-success: oklch(0.68 0.12 145);
+  --status-warning: oklch(0.70 0.13 95);
+  --status-error:   oklch(0.65 0.15 30);
+  --status-info:    oklch(0.68 0.12 230);
+  --sidebar-w: 256px;
+  --right-sidebar-w: 300px;
+  --header-h: 44px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%; overflow: hidden;
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-sans); font-size: 14px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+a { color: var(--primary); text-decoration: none; }
+
+/* ── App shell ── */
+.app {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) 1fr var(--right-sidebar-w);
+  grid-template-rows: var(--header-h) 1fr;
+  height: 100vh;
+}
+
+/* ════════════════════════════════════════════════
+   LEFT SIDEBAR — workspace tree with hover toolbar
+   ════════════════════════════════════════════════ */
+.sidebar {
+  grid-row: 1 / -1;
+  background: var(--bg);
+  border-right: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+.sidebar-header {
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 14px; height: var(--header-h);
+  border-bottom: 1px solid var(--border-subtle);
+  font-weight: 600; font-size: 13px; letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+.sidebar-logo {
+  width: 18px; height: 18px; border-radius: 5px;
+  background: url("assets/favicon.png") center/cover, var(--bg-hover);
+  flex-shrink: 0;
+}
+
+.sidebar-body {
+  flex: 1; overflow-y: auto; padding: 6px 0;
+}
+.sidebar-body::-webkit-scrollbar { width: 5px; }
+.sidebar-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+/* Workspace tree node */
+.ws-node { position: relative; }
+.ws-row {
+  display: flex; align-items: center; gap: 4px;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  margin: 1px 6px;
+  transition: background 0.1s;
+}
+.ws-row:hover { background: var(--bg-hover); }
+.ws-row.active { background: var(--bg-active); }
+
+.ws-chevron {
+  width: 14px; height: 14px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 9px; color: var(--fg-subtle);
+  transition: transform 0.15s;
+  flex-shrink: 0;
+}
+.ws-node.collapsed .ws-chevron { transform: rotate(-90deg); }
+
+.ws-icon { font-size: 13px; flex-shrink: 0; }
+.ws-name {
+  font-size: 12.5px; font-weight: 600; color: var(--fg);
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-branch {
+  font-family: var(--font-mono); font-size: 10px;
+  color: var(--fg-subtle);
+  flex-shrink: 0;
+}
+
+/* Hover toolbar (appears on workspace hover) */
+.ws-actions {
+  display: flex; gap: 2px;
+  opacity: 0; transition: opacity 0.12s;
+  flex-shrink: 0;
+}
+.ws-row:hover .ws-actions { opacity: 1; }
+.ws-act-btn {
+  width: 22px; height: 22px; border-radius: 5px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; color: var(--fg-muted);
+  transition: background 0.1s, color 0.1s;
+}
+.ws-act-btn:hover { background: var(--bg-active); color: var(--fg); }
+
+/* Sessions under workspace */
+.ws-sessions {
+  overflow: hidden;
+  max-height: 1000px;
+  transition: max-height 0.2s ease-out;
+}
+.ws-node.collapsed .ws-sessions { max-height: 0; }
+
+.session-item {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 8px 3px 30px;  /* indent under workspace */
+  margin: 0 6px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px; color: var(--fg-muted);
+  cursor: pointer;
+  transition: background 0.1s;
+  position: relative;
+}
+.session-item:hover { background: var(--bg-hover); color: var(--fg); }
+.session-item.active {
+  background: oklch(0.24 0.03 85 / 0.15);
+  color: var(--primary);
+}
+.session-item.active::before {
+  content: '';
+  position: absolute; left: 0; top: 2px; bottom: 2px;
+  width: 2px; border-radius: 1px;
+  background: var(--primary);
+  margin-left: 12px;
+}
+
+.session-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+}
+.session-dot.streaming { background: var(--status-info); animation: pulse 1.5s infinite; }
+.session-dot.idle { background: var(--fg-subtle); }
+.session-dot.error { background: var(--status-error); }
+
+.session-title {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.session-meta { font-size: 10px; color: var(--fg-subtle); flex-shrink: 0; }
+
+/* Nested session (forked/child) */
+.session-item.nested { padding-left: 46px; }
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; } 50% { opacity: 0.3; }
+}
+
+.sidebar-footer {
+  padding: 6px;
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.sidebar-omp-status {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 8px;
+  font-size: 11px; color: var(--fg-subtle);
+}
+.sidebar-omp-status .dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--status-success);
+}
+
+/* ════════════════════════════════════════════════
+   POPUP MENU (workspace ... button)
+   ════════════════════════════════════════════════ */
+.popup-menu {
+  position: absolute;
+  min-width: 180px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px oklch(0.05 0.01 30 / 0.5);
+  padding: 4px;
+  z-index: 800;
+  display: none;
+  animation: popin 0.12s;
+}
+.popup-menu.open { display: block; }
+@keyframes popin { from { opacity: 0; transform: scale(0.97); } }
+
+.popup-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px; color: var(--fg);
+  cursor: pointer; width: 100%; text-align: left;
+}
+.popup-item:hover { background: var(--bg-hover); }
+.popup-item.danger { color: var(--status-error); }
+.popup-item.danger:hover { background: oklch(0.22 0.04 30); }
+.popup-icon { font-size: 13px; width: 16px; text-align: center; flex-shrink: 0; }
+.popup-sep { height: 1px; background: var(--border-subtle); margin: 3px 0; }
+
+/* ════════════════════════════════════════════════
+   TOP TOOLBAR (header) — openchamber Header pattern
+   ════════════════════════════════════════════════ */
+.header {
+  grid-column: 2;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg);
+  height: var(--header-h);
+}
+
+/* Workspace title (left segment) */
+.header-title-seg {
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0;
+}
+.header-ws-name {
+  font-size: 13px; font-weight: 600; color: var(--fg);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.header-ws-branch {
+  font-family: var(--font-mono); font-size: 10.5px;
+  color: var(--fg-subtle);
+}
+
+.header-status {
+  font-size: 10.5px; color: var(--fg-subtle);
+  padding: 2px 8px; border-radius: 99px;
+  background: var(--bg-hover);
+  display: flex; align-items: center; gap: 4px;
+}
+.header-status .dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--status-success);
+  animation: pulse 2s infinite;
+}
+
+.header-spacer { flex: 1; }
+
+/* Toolbar icon buttons (openchamber HeaderIconActionButton pattern) */
+.toolbar-btn {
+  width: 32px; height: 32px;
+  border-radius: var(--radius-sm);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; color: var(--fg-muted);
+  transition: background 0.1s, color 0.1s;
+  flex-shrink: 0; position: relative;
+}
+.toolbar-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.toolbar-btn.active {
+  background: var(--bg-active); color: var(--primary);
+}
+
+/* Context usage ring (openchamber ContextUsageDisplay) */
+.ctx-ring {
+  position: relative; width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+}
+.ctx-ring svg { transform: rotate(-90deg); }
+.ctx-ring .ring-bg { stroke: var(--border); }
+.ctx-ring .ring-fg { stroke: var(--status-success); transition: stroke-dashoffset 0.3s; }
+.ctx-ring .ring-pct {
+  position: absolute; font-size: 8.5px; font-weight: 700;
+  color: var(--fg-muted); font-variant-numeric: tabular-nums;
+}
+
+/* Services cluster (Usage + MCP) */
+.services-cluster {
+  display: flex; align-items: center;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.services-cluster .toolbar-btn { border-radius: 0; }
+
+/* MCP status dot */
+.mcp-dot {
+  position: absolute; top: 5px; right: 5px;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--status-success);
+  border: 1.5px solid var(--bg);
+}
+.mcp-dot.warn { background: var(--status-warning); }
+.mcp-dot.err  { background: var(--status-error); }
+
+/* Tooltip */
+.toolbar-btn[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute; top: calc(100% + 6px); left: 50%;
+  transform: translateX(-50%);
+  background: var(--popover); color: var(--fg);
+  border: 1px solid var(--border);
+  padding: 4px 8px; border-radius: var(--radius-sm);
+  font-size: 11px; white-space: nowrap; z-index: 900;
+  pointer-events: none;
+}
+
+/* ════════════════════════════════════════════════
+   CENTER CHAT
+   ════════════════════════════════════════════════ */
+.center {
+  grid-column: 2;
+  display: flex; flex-direction: column;
+  overflow: hidden; background: var(--bg);
+}
+
+.transcript {
+  flex: 1; overflow-y: auto; padding: 16px 0;
+}
+.transcript::-webkit-scrollbar { width: 6px; }
+.transcript::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+.message {
+  max-width: 760px; margin: 0 auto;
+  padding: 10px 24px; display: flex; gap: 14px;
+}
+.msg-avatar {
+  width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700;
+}
+.msg-avatar.user { background: var(--bg-active); color: var(--fg); }
+.msg-avatar.assistant {
+  background: url("assets/favicon.png") center/cover, var(--bg-hover);
+}
+.msg-body { flex: 1; min-width: 0; }
+.msg-role { font-size: 12px; font-weight: 600; margin-bottom: 3px; }
+.msg-text { font-size: 14px; color: var(--fg); line-height: 1.6; }
+.msg-text p { margin-bottom: 8px; }
+.msg-text code {
+  font-family: var(--font-mono); font-size: 12.5px;
+  background: var(--bg-hover); padding: 1px 5px; border-radius: 4px;
+}
+.msg-text pre {
+  font-family: var(--font-mono); font-size: 12.5px;
+  background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm); padding: 10px 14px;
+  overflow-x: auto; margin: 8px 0; line-height: 1.45;
+}
+.msg-text pre code { background: none; padding: 0; }
+
+/* Thinking */
+.thinking { max-width: 760px; margin: 0 auto; padding: 4px 24px 8px; }
+.thinking-toggle {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--fg-subtle);
+  cursor: pointer; padding: 4px 0;
+}
+.thinking-toggle .chevron { font-size: 9px; transition: transform 0.15s; }
+.thinking-toggle.open .chevron { transform: rotate(90deg); }
+.thinking-body {
+  display: none; padding: 8px 12px; margin-top: 4px;
+  font-size: 12.5px; color: var(--fg-muted); line-height: 1.55;
+  border-left: 2px solid var(--border);
+}
+.thinking-toggle.open + .thinking-body { display: block; }
+
+/* Tool card */
+.tool-card { max-width: 760px; margin: 4px auto; padding: 0 24px; }
+.tool-card-inner {
+  border: 1px solid var(--border-subtle); border-radius: var(--radius);
+  background: var(--card); overflow: hidden;
+}
+.tool-header {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; font-size: 12.5px; cursor: pointer;
+}
+.tool-header:hover { background: var(--bg-hover); }
+.tool-icon {
+  width: 16px; height: 16px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; flex-shrink: 0;
+}
+.tool-icon.bash { background: oklch(0.30 0.05 145); color: oklch(0.85 0.05 145); }
+.tool-icon.edit { background: oklch(0.30 0.06 55); color: oklch(0.85 0.06 55); }
+.tool-icon.read { background: oklch(0.30 0.05 230); color: oklch(0.85 0.05 230); }
+.tool-icon.grep { background: oklch(0.30 0.05 30); color: oklch(0.85 0.05 30); }
+.tool-name { font-weight: 600; color: var(--fg); font-size: 12px; }
+.tool-summary { color: var(--fg-muted); font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-status { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 99px; }
+.tool-status.running { background: oklch(0.25 0.06 230); color: oklch(0.80 0.08 230); }
+.tool-status.done { background: oklch(0.25 0.05 145); color: oklch(0.80 0.06 145); }
+
+.tool-detail { border-top: 1px solid var(--border-subtle); padding: 10px 12px; font-size: 12px; }
+.tool-detail .label { color: var(--fg-subtle); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 3px; }
+
+.tool-output {
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5;
+  color: var(--fg-muted); background: oklch(0.13 0.01 30);
+  border-radius: var(--radius-sm); padding: 8px 10px; margin-top: 6px;
+  max-height: 180px; overflow-y: auto;
+}
+.tool-output .exit { color: var(--status-success); }
+.tool-cmd {
+  font-family: var(--font-mono); font-size: 12px; color: var(--fg);
+  background: oklch(0.13 0.01 30); padding: 6px 10px;
+  border-radius: var(--radius-sm); margin-top: 4px;
+}
+
+.diff { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; margin-top: 6px; border-radius: var(--radius-sm); overflow: hidden; }
+.diff-line { padding: 0 10px; display: flex; gap: 8px; }
+.diff-line .ln { color: var(--fg-subtle); width: 28px; text-align: right; flex-shrink: 0; user-select: none; }
+.diff-line.add { background: oklch(0.20 0.04 145); }
+.diff-line.add .content { color: oklch(0.80 0.06 145); }
+.diff-line.del { background: oklch(0.20 0.04 30); }
+.diff-line.del .content { color: oklch(0.80 0.06 30); }
+.diff-line.ctx { color: var(--fg-muted); }
+
+.read-preview {
+  font-family: var(--font-mono); font-size: 11.5px;
+  background: oklch(0.13 0.01 30); border-radius: var(--radius-sm);
+  padding: 8px 10px; margin-top: 6px; color: var(--fg-muted); line-height: 1.5;
+}
+.read-path { font-family: var(--font-mono); font-size: 11.5px; color: var(--primary); margin-top: 4px; }
+
+.stream-cursor {
+  display: inline-block; width: 7px; height: 15px;
+  background: var(--primary); border-radius: 1px;
+  animation: blink 1s steps(2) infinite;
+  vertical-align: text-bottom; margin-left: 2px;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ── Composer (mode/model/thinking + hints moved here) ── */
+.composer {
+  border-top: 1px solid var(--border-subtle);
+  padding: 8px 24px 12px; background: var(--bg);
+}
+.composer-inner {
+  max-width: 760px; margin: 0 auto;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-elevated); transition: border-color 0.15s;
+}
+.composer-inner:focus-within { border-color: var(--primary); }
+.composer-input {
+  width: 100%; background: none; border: none; color: var(--fg);
+  font-family: var(--font-sans); font-size: 14px;
+  padding: 10px 14px; resize: none; outline: none;
+  min-height: 40px; max-height: 200px;
+}
+.composer-input::placeholder { color: var(--fg-subtle); }
+
+/* Composer bar: config selects LEFT, hints+send RIGHT */
+.composer-bar {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 6px 6px 8px;
+}
+
+.config-select {
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: var(--radius-sm);
+  background: var(--bg-hover); border: 1px solid var(--border-subtle);
+  font-size: 11.5px; cursor: pointer; transition: border-color 0.1s;
+}
+.config-select:hover { border-color: var(--border); }
+.config-select .chevron { font-size: 8px; color: var(--fg-subtle); }
+.config-select .config-label { color: var(--fg-subtle); font-size: 10px; }
+
+.composer-spacer { flex: 1; }
+
+.composer-hint {
+  font-size: 10px; color: var(--fg-subtle);
+  display: flex; align-items: center; gap: 6px;
+}
+.composer-hint kbd {
+  font-family: var(--font-mono); font-size: 9.5px;
+  background: var(--bg-active); padding: 1px 4px;
+  border-radius: 3px; border: 1px solid var(--border-subtle);
+}
+
+.send-btn {
+  width: 28px; height: 28px; border-radius: 7px;
+  background: var(--primary); color: var(--primary-fg);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+.send-btn:hover { opacity: 0.85; }
+/* Stop variant: agent is streaming */
+.send-btn.stop {
+  background: var(--status-error); color: oklch(0.95 0.02 80);
+}
+.send-btn.stop:hover { opacity: 0.85; }
+.send-btn .send-icon, .send-btn .stop-icon { display: none; }
+.send-btn:not(.stop) .send-icon { display: block; }
+.send-btn.stop .stop-icon { display: block; }
+
+/* Sidebar toggle button */
+.toolbar-btn.sidebar-toggle.active { color: var(--primary); }
+
+/* ════════════════════════════════════════════════
+   RIGHT SIDEBAR — git + files tabs
+   ════════════════════════════════════════════════ */
+.right-sidebar {
+  grid-row: 1 / -1; grid-column: 3;
+  background: var(--bg); border-left: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.right-tabs {
+  display: flex; height: var(--header-h);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.right-tab {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px;
+  font-size: 11.5px; color: var(--fg-subtle);
+  border-bottom: 2px solid transparent; cursor: pointer;
+}
+.right-tab:hover { color: var(--fg-muted); }
+.right-tab.active { color: var(--fg); border-bottom-color: var(--primary); }
+
+.right-content { flex: 1; overflow-y: auto; }
+.right-content::-webkit-scrollbar { width: 5px; }
+.right-content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+/* ── Git panel ── */
+.git-panel { display: flex; flex-direction: column; height: 100%; }
+.git-header-row {
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.git-branch-btn {
+  display: flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: var(--radius-sm);
+  font-size: 12px; font-weight: 500; color: var(--fg);
+  cursor: pointer;
+}
+.git-branch-btn:hover { background: var(--bg-hover); }
+.git-branch-btn .branch-icon { color: var(--primary); font-size: 13px; }
+.git-branch-btn .chevron { font-size: 8px; color: var(--fg-subtle); }
+
+.git-upstream {
+  display: flex; align-items: center; gap: 3px;
+  font-size: 10.5px; color: var(--fg-muted);
+  padding: 2px 8px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-variant-numeric: tabular-nums;
+}
+.git-upstream .ahead { color: var(--status-info); }
+.git-upstream .behind { color: var(--status-warning); }
+
+.git-sync-btn {
+  margin-left: auto;
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: var(--radius-sm);
+  font-size: 11px; font-weight: 500; color: var(--fg);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated); cursor: pointer;
+}
+.git-sync-btn:hover { background: var(--bg-hover); }
+
+.git-changes-area {
+  flex: 1; overflow-y: auto; padding: 4px 0;
+}
+
+/* Staged/Changes group */
+.git-group { margin-bottom: 2px; }
+.git-group-header {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 10px;
+  font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.05em; color: var(--fg-subtle);
+  position: sticky; top: 0; background: var(--bg); z-index: 5;
+}
+.git-group-header .stage-btn {
+  width: 18px; height: 18px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: var(--fg-subtle);
+  cursor: pointer;
+}
+.git-group-header .stage-btn:hover { background: var(--bg-active); color: var(--fg); }
+.git-group-header .grp-chevron { font-size: 8px; transition: transform 0.15s; }
+.git-group.collapsed .grp-chevron { transform: rotate(-90deg); }
+.git-group.collapsed .git-group-body { display: none; }
+.git-group-count {
+  font-weight: 400; color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.git-group-body { padding: 0 4px; }
+
+.git-file-row {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.git-file-row:hover { background: var(--bg-hover); }
+
+.git-badge {
+  font-size: 9.5px; font-weight: 700;
+  width: 16px; height: 16px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.git-badge.M { background: oklch(0.25 0.06 95); color: oklch(0.80 0.08 95); }
+.git-badge.A { background: oklch(0.25 0.05 145); color: oklch(0.80 0.06 145); }
+.git-badge.D { background: oklch(0.25 0.06 30); color: oklch(0.80 0.08 30); }
+.git-badge.U { background: oklch(0.25 0.05 230); color: oklch(0.80 0.06 230); }
+
+.git-file-path {
+  flex: 1; min-width: 0;
+  font-family: var(--font-mono); font-size: 11.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.git-file-dir { color: var(--fg-subtle); }
+.git-file-name { color: var(--fg-muted); }
+.git-file-row:hover .git-file-name { color: var(--fg); }
+
+.git-file-stats { display: flex; gap: 4px; font-variant-numeric: tabular-nums; }
+.git-file-stats .add { color: var(--status-success); font-size: 10px; }
+.git-file-stats .del { color: var(--status-error); font-size: 10px; }
+
+.git-file-stage {
+  width: 18px; height: 18px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: var(--fg-subtle);
+  opacity: 0; transition: opacity 0.1s;
+}
+.git-file-row:hover .git-file-stage { opacity: 1; }
+.git-file-stage:hover { background: var(--bg-active); color: var(--fg); }
+
+/* Commit section */
+.git-commit-area {
+  border-top: 1px solid var(--border-subtle);
+  padding: 8px 10px;
+}
+.git-commit-title {
+  font-size: 11px; font-weight: 600; color: var(--fg);
+  margin-bottom: 5px;
+  display: flex; align-items: center; gap: 4px;
+}
+.git-commit-title .hint { color: var(--fg-subtle); font-weight: 400; }
+
+.git-commit-input {
+  width: 100%; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
+  background: var(--bg-elevated); color: var(--fg);
+  font-family: var(--font-sans); font-size: 12px;
+  padding: 6px 8px; resize: vertical; min-height: 36px; max-height: 120px;
+  outline: none; margin-bottom: 6px;
+}
+.git-commit-input:focus { border-color: var(--primary); }
+.git-commit-input::placeholder { color: var(--fg-subtle); }
+
+.git-commit-actions {
+  display: flex; align-items: center; gap: 6px;
+}
+.git-commit-btn {
+  display: flex; align-items: center; gap: 4px;
+  padding: 4px 10px; border-radius: var(--radius-sm);
+  font-size: 11.5px; font-weight: 500;
+  border: 1px solid var(--border-subtle);
+  cursor: pointer; color: var(--fg-muted);
+}
+.git-commit-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.git-commit-btn.primary {
+  background: var(--primary); color: var(--primary-fg);
+  border-color: var(--primary);
+}
+.git-commit-btn.primary:hover { opacity: 0.85; color: var(--primary-fg); }
+.git-commit-spacer { flex: 1; }
+
+/* ── Files panel ── */
+.files-panel { padding: 4px 6px; }
+.tree-item {
+  display: flex; align-items: center; gap: 5px;
+  padding: 3px 8px; font-size: 12px; color: var(--fg-muted);
+  cursor: pointer; border-radius: var(--radius-sm);
+}
+.tree-item:hover { background: var(--bg-hover); color: var(--fg); }
+.tree-item .chevron { font-size: 8px; color: var(--fg-subtle); width: 10px; }
+.tree-item .file-icon { font-size: 11px; width: 14px; text-align: center; }
+.tree-item.nested-1 { padding-left: 20px; }
+.tree-item.nested-2 { padding-left: 34px; }
+.tree-item.nested-3 { padding-left: 48px; }
+
+/* Prototype nav */
+.prototype-nav {
+  position: fixed; bottom: 8px; right: 8px;
+  display: flex; gap: 6px; z-index: 999; font-size: 10.5px;
+}
+.prototype-nav a {
+  padding: 3px 8px; border-radius: var(--radius-sm);
+  background: var(--popover); border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.prototype-nav a:hover { color: var(--primary); }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ═══════ LEFT SIDEBAR ═══════ -->
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-logo"></div>
+      Oh My Pi
+    </div>
+
+    <div class="sidebar-body">
+
+      <!-- Workspace 1: oh-my-pi (expanded) -->
+      <div class="ws-node" id="ws-1">
+        <div class="ws-row active" onclick="toggleWorkspace('ws-1')">
+          <span class="ws-chevron">▼</span>
+          <span class="ws-icon">📁</span>
+          <span class="ws-name">oh-my-pi</span>
+          <span class="ws-branch">main</span>
+          <!-- Hover toolbar -->
+          <div class="ws-actions">
+            <button class="ws-act-btn" title="New Session" onclick="event.stopPropagation()">+</button>
+            <button class="ws-act-btn" title="More" onclick="event.stopPropagation(); togglePopup(event, 'popup-ws1')">⋯</button>
+          </div>
+        </div>
+        <div class="ws-sessions">
+          <div class="session-item active">
+            <span class="session-dot streaming"></span>
+            <span class="session-title">Fix ACP protocol negotiation</span>
+            <span class="session-meta">2m</span>
+          </div>
+          <div class="session-item">
+            <span class="session-dot idle"></span>
+            <span class="session-title">Desktop GUI spec review</span>
+            <span class="session-meta">1h</span>
+          </div>
+          <div class="session-item nested">
+            <span class="session-dot idle"></span>
+            <span class="session-title">↳ fork: spec v2 review</span>
+            <span class="session-meta">2h</span>
+          </div>
+          <div class="session-item">
+            <span class="session-dot idle"></span>
+            <span class="session-title">Refactor event mapper</span>
+            <span class="session-meta">3h</span>
+          </div>
+          <div class="session-item">
+            <span class="session-dot error"></span>
+            <span class="session-title">Build script cross-compile</span>
+            <span class="session-meta">1d</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Popup menu for ws-1 -->
+      <div class="popup-menu" id="popup-ws1">
+        <button class="popup-item"><span class="popup-icon">+</span> New Session</button>
+        <div class="popup-sep"></div>
+        <button class="popup-item"><span class="popup-icon">✏️</span> Rename</button>
+        <button class="popup-item danger"><span class="popup-icon">✕</span> Close Project</button>
+      </div>
+
+      <!-- Workspace 2: palangent (collapsed) -->
+      <div class="ws-node collapsed" id="ws-2">
+        <div class="ws-row" onclick="toggleWorkspace('ws-2')">
+          <span class="ws-chevron">▼</span>
+          <span class="ws-icon">📁</span>
+          <span class="ws-name">palangent-timesheet</span>
+          <span class="ws-branch">dev</span>
+          <div class="ws-actions">
+            <button class="ws-act-btn" title="New Session" onclick="event.stopPropagation()">+</button>
+            <button class="ws-act-btn" title="More" onclick="event.stopPropagation(); togglePopup(event, 'popup-ws2')">⋯</button>
+          </div>
+        </div>
+        <div class="ws-sessions">
+          <div class="session-item">
+            <span class="session-dot idle"></span>
+            <span class="session-title">Tauri sidecar packaging</span>
+            <span class="session-meta">5h</span>
+          </div>
+          <div class="session-item">
+            <span class="session-dot idle"></span>
+            <span class="session-title">Windows GNU cross-compile</span>
+            <span class="session-meta">1d</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="popup-menu" id="popup-ws2">
+        <button class="popup-item"><span class="popup-icon">+</span> New Session</button>
+        <div class="popup-sep"></div>
+        <button class="popup-item"><span class="popup-icon">✏️</span> Rename</button>
+        <button class="popup-item danger"><span class="popup-icon">✕</span> Close Project</button>
+      </div>
+
+      <!-- Workspace 3: omp-desktop (collapsed) -->
+      <div class="ws-node collapsed" id="ws-3">
+        <div class="ws-row" onclick="toggleWorkspace('ws-3')">
+          <span class="ws-chevron">▼</span>
+          <span class="ws-icon">📁</span>
+          <span class="ws-name">omp-desktop</span>
+          <span class="ws-branch">main</span>
+          <div class="ws-actions">
+            <button class="ws-act-btn" title="New Session" onclick="event.stopPropagation()">+</button>
+            <button class="ws-act-btn" title="More" onclick="event.stopPropagation(); togglePopup(event, 'popup-ws3')">⋯</button>
+          </div>
+        </div>
+        <div class="ws-sessions">
+          <div class="session-item">
+            <span class="session-dot streaming"></span>
+            <span class="session-title">GUI prototype refinement</span>
+            <span class="session-meta">now</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="popup-menu" id="popup-ws3">
+        <button class="popup-item"><span class="popup-icon">+</span> New Session</button>
+        <div class="popup-sep"></div>
+        <button class="popup-item"><span class="popup-icon">✏️</span> Rename</button>
+        <button class="popup-item danger"><span class="popup-icon">✕</span> Close Project</button>
+      </div>
+  <header class="header">
+    <!-- Left sidebar toggle (openchamber TitlebarLeftControls pattern) -->
+    <button class="toolbar-btn sidebar-toggle active" data-tip="Toggle Left Sidebar"
+            onclick="toggleSidebar('left', this)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+        <line x1="9" y1="3" x2="9" y2="21"/>
+      </svg>
+    </button>
+
+    <div class="header-title-seg">
+      <span class="header-ws-name">Fix ACP protocol negotiation</span>
+      <span class="header-ws-branch">oh-my-pi / main</span>
+    </div>
+    <div class="header-status"><span class="dot"></span> ACP v1</div>
+
+    <div class="header-spacer"></div>
+
+    <!-- Context usage ring (openchamber ContextUsageDisplay) -->
+    <div class="toolbar-btn ctx-ring" data-tip="Context: 48.2K / 200K tokens">
+      <svg width="22" height="22" viewBox="0 0 22 22">
+        <circle cx="11" cy="11" r="9" fill="none" class="ring-bg" stroke-width="2.5"/>
+        <circle cx="11" cy="11" r="9" fill="none" class="ring-fg" stroke-width="2.5"
+                stroke-dasharray="56.5" stroke-dashoffset="42.9"
+                stroke-linecap="round"/>
+      </svg>
+      <span class="ring-pct">24%</span>
+    </div>
+
+    <!-- Services cluster: Usage (stack icon, openchamber DesktopServicesMenu) -->
+    <div class="services-cluster">
+      <button class="toolbar-btn" data-tip="Rate Limits & Usage" style="width:auto;padding:0 8px;gap:5px;">
+        <span style="font-size:14px;">🗂️</span>
+        <span style="font-size:11px;color:var(--fg-muted);">glm-5.2</span>
+      </button>
+    </div>
+
+    <!-- MCP (openchamber McpIcon — chain links) -->
+    <button class="toolbar-btn" data-tip="MCP Servers (3 connected)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+      </svg>
+      <span class="mcp-dot"></span>
+    </button>
+
+    <!-- Terminal panel toggle (openchamber terminal-box) -->
+    <button class="toolbar-btn" data-tip="Toggle Terminal (⌘J)" onclick="toggleTerminal(event)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="4 17 10 11 4 5"/>
+        <line x1="12" y1="19" x2="20" y2="19"/>
+      </svg>
+    </button>
+
+    <div style="width:1px;height:20px;background:var(--border-subtle);margin:0 2px;"></div>
+
+    <!-- Right sidebar toggle (openchamber layout-right pattern) -->
+    <button class="toolbar-btn sidebar-toggle active" data-tip="Toggle Right Sidebar"
+            onclick="toggleSidebar('right', this)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+        <line x1="15" y1="3" x2="15" y2="21"/>
+      </svg>
+    </button>
+  </header>
+
+  <!-- ═══════ CENTER CHAT ═══════ -->
+  <main class="center">
+    <div class="transcript">
+
+      <div class="message">
+        <div class="msg-avatar user">L</div>
+        <div class="msg-body">
+          <div class="msg-role">Dr. Lin</div>
+          <div class="msg-text">
+            <p>ACP protocol version negotiation 还没做。client 端需要发送 supported version，校验 response，不兼容就停 child 进 <code>incompatible_protocol</code> 状态。</p>
+            <p>先看一下 <code>acp-agent.ts</code> 里 initialize 返回的 protocolVersion，然后写 client 端的校验逻辑和测试。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="thinking">
+        <div class="thinking-toggle" onclick="this.classList.toggle('open')">
+          <span class="chevron">▶</span> 💭 Thinking
+        </div>
+        <div class="thinking-body">
+          Dr. Lin 要的是 client 端（GUI 侧）的 protocol version 协商。先确认 agent 端现状：initialize response 返回什么版本？acp-agent.ts:481 返回 PROTOCOL_VERSION，值是 1。client 需要在 initialize params 里发 protocolVersion: 1，然后校验 response.protocolVersion 是否在自己的 supported set 里……
+        </div>
+      </div>
+
+      <div class="message">
+        <div class="msg-avatar assistant"></div>
+        <div class="msg-body">
+          <div class="msg-role">Oh My Pi</div>
+          <div class="msg-text"><p>先核查 agent 端现状。</p></div>
+        </div>
+      </div>
+
+      <!-- Tool: read -->
+      <div class="tool-card">
+        <div class="tool-card-inner">
+          <div class="tool-header" onclick="this.parentElement.classList.toggle('expanded')">
+            <div class="tool-icon read">R</div>
+            <span class="tool-name">read</span>
+            <span class="tool-summary">acp-agent.ts:461-506</span>
+            <span class="tool-status done">done</span>
+          </div>
+          <div class="tool-detail">
+            <div class="label">File</div>
+            <div class="read-path">packages/coding-agent/src/modes/acp/acp-agent.ts</div>
+            <div class="read-preview">
+461: async initialize(params: InitializeRequest): Promise&lt;InitializeResponse&gt; {<br>
+...<br>
+480:&nbsp;&nbsp; return {<br>
+481:&nbsp;&nbsp;&nbsp;&nbsp; protocolVersion: PROTOCOL_VERSION,<br>
+...
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="message">
+        <div class="msg-avatar assistant"></div>
+        <div class="msg-body">
+          <div class="msg-role">Oh My Pi</div>
+          <div class="msg-text">
+            <p><code>initialize</code> 不校验 client 发来的 <code>protocolVersion</code>——直接返回自己的 <code>PROTOCOL_VERSION</code>。agent 端无需改动。</p>
+            <p>接下来需要改 <code>initializeWorkspace</code> 加校验逻辑，并新增 <code>test/acp/protocol-version.test.ts</code>。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tool: grep -->
+      <div class="tool-card">
+        <div class="tool-card-inner">
+          <div class="tool-header">
+            <div class="tool-icon grep">G</div>
+            <span class="tool-name">grep</span>
+            <span class="tool-summary">"initializeWorkspace|SUPPORTED_ACP"</span>
+            <span class="tool-status done">3 matches</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tool: edit -->
+      <div class="tool-card">
+        <div class="tool-card-inner">
+          <div class="tool-header" onclick="this.parentElement.classList.toggle('expanded')">
+            <div class="tool-icon edit">E</div>
+            <span class="tool-name">edit</span>
+            <span class="tool-summary">src/acp/workspace-init.ts</span>
+            <span class="tool-status done">applied</span>
+          </div>
+          <div class="tool-detail">
+            <div class="label">Diff — src/acp/workspace-init.ts</div>
+            <div class="diff">
+              <div class="diff-line add"><span class="ln">22</span><span class="content">  if (response.protocolVersion !== SUPPORTED_ACP_PROTOCOL_VERSION) {</span></div>
+              <div class="diff-line add"><span class="ln">23</span><span class="content">    await ipc.stopWorkspace(workspaceId);</span></div>
+              <div class="diff-line add"><span class="ln">24</span><span class="content">    throw new IncompatibleProtocolError(response.protocolVersion);</span></div>
+              <div class="diff-line add"><span class="ln">25</span><span class="content">  }</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tool: bash running -->
+      <div class="tool-card">
+        <div class="tool-card-inner">
+          <div class="tool-header">
+            <div class="tool-icon bash">$</div>
+            <span class="tool-name">bash</span>
+            <span class="tool-summary">bun test test/acp/protocol-version.test.ts</span>
+            <span class="tool-status running">running</span>
+          </div>
+          <div class="tool-detail">
+            <div class="label">Output</div>
+            <div class="tool-output">
+✓ initialize sends supported ACP version (4ms)<br>
+✓ rejects incompatible response version (2ms)<br>
+✓ stops workspace child on incompatibility (3ms)<br>
+<span class="exit">✓ error message names both versions (1ms)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="message">
+        <div class="msg-avatar assistant"></div>
+        <div class="msg-body">
+          <div class="msg-role">Oh My Pi</div>
+          <div class="msg-text">
+            <p>4 个测试全过。改动总结：</p>
+            <p>1. <code>workspace-init.ts</code> 加了 version 校验——initialize 后比对，不兼容就 stop + throw<br>
+            2. 新增 <code>IncompatibleProtocolError</code>，reducer 捕获后置 <code>incompatible_protocol</code><br>
+            3. 测试覆盖：发送版本、拒绝不兼容、停 child、错误消息<span class="stream-cursor"></span></p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="composer">
+      <div class="composer-inner">
+        <textarea class="composer-input" placeholder="Send a message to Oh My Pi…" rows="1"></textarea>
+        <div class="composer-bar">
+          <!-- Config selects (dynamic from ACP configOptions, not a fixed tuple) -->
+          <div class="config-select"><span class="config-label">mode</span> plan <span class="chevron">▼</span></div>
+          <div class="config-select"><span class="config-label">model</span> glm-5.2 <span class="chevron">▼</span></div>
+          <div class="config-select"><span class="config-label">think</span> ext <span class="chevron">▼</span></div>
+          <div class="composer-spacer"></div>
+          <!-- Hints left of send button -->
+          <div class="composer-hint"><kbd>⏎</kbd> send · <kbd>⇧⏎</kbd> newline</div>
+          <!-- Dual send/stop button: Send when idle, Stop when agent streaming -->
+          <button class="send-btn" id="send-stop-btn" onclick="toggleSendStop()" title="Send">
+            <span class="send-icon">↑</span>
+            <span class="stop-icon">■</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ═══════ RIGHT SIDEBAR ═══════ -->
+  <aside class="right-sidebar">
+    <div class="right-tabs">
+      <div class="right-tab active" onclick="switchRightTab(this,'git')"> Git</div>
+      <div class="right-tab" onclick="switchRightTab(this,'files')">📁 Files</div>
+    </div>
+
+    <!-- Git panel -->
+    <div class="right-content" id="tab-git">
+      <div class="git-panel">
+
+        <!-- Branch + upstream + sync -->
+        <div class="git-header-row">
+          <button class="git-branch-btn">
+            <span class="branch-icon">⌥</span> main
+            <span class="chevron">▼</span>
+          </button>
+          <div class="git-upstream">
+            origin/main
+            <span class="ahead">↑2</span>
+          </div>
+          <button class="git-sync-btn">⟳ Sync</button>
+        </div>
+
+        <div class="git-changes-area">
+
+          <!-- Staged -->
+          <div class="git-group" id="git-staged">
+            <div class="git-group-header" onclick="toggleGitGroup('git-staged')">
+              <span class="grp-chevron">▼</span>
+              Staged
+              <span class="git-group-count">(2)</span>
+              <span class="stage-btn" style="margin-left:auto;" title="Unstage all">−</span>
+            </div>
+            <div class="git-group-body">
+              <div class="git-file-row">
+                <span class="git-badge M">M</span>
+                <span class="git-file-path"><span class="git-file-dir">src/acp/</span><span class="git-file-name">workspace-init.ts</span></span>
+                <span class="git-file-stats"><span class="add">+12</span><span class="del">−3</span></span>
+                <span class="git-file-stage" title="Unstage">−</span>
+              </div>
+              <div class="git-file-row">
+                <span class="git-badge A">A</span>
+                <span class="git-file-path"><span class="git-file-dir">test/acp/</span><span class="git-file-name">protocol-version.test.ts</span></span>
+                <span class="git-file-stats"><span class="add">+48</span></span>
+                <span class="git-file-stage" title="Unstage">−</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unstaged -->
+          <div class="git-group" id="git-unstaged">
+            <div class="git-group-header" onclick="toggleGitGroup('git-unstaged')">
+              <span class="grp-chevron">▼</span>
+              Changes
+              <span class="git-group-count">(3)</span>
+              <span class="stage-btn" style="margin-left:auto;" title="Stage all">+</span>
+            </div>
+            <div class="git-group-body">
+              <div class="git-file-row">
+                <span class="git-badge M">M</span>
+                <span class="git-file-path"><span class="git-file-dir">src/acp/</span><span class="git-file-name">reducer.ts</span></span>
+                <span class="git-file-stats"><span class="add">+8</span><span class="del">−1</span></span>
+                <span class="git-file-stage" title="Stage">+</span>
+              </div>
+              <div class="git-file-row">
+                <span class="git-badge M">M</span>
+                <span class="git-file-path"><span class="git-file-dir">src/acp/</span><span class="git-file-name">types.ts</span></span>
+                <span class="git-file-stats"><span class="add">+3</span></span>
+                <span class="git-file-stage" title="Stage">+</span>
+              </div>
+              <div class="git-file-row">
+                <span class="git-badge U">?</span>
+                <span class="git-file-path"><span class="git-file-dir"></span><span class="git-file-name">src/acp/errors.ts</span></span>
+                <span class="git-file-stats"><span class="add">+15</span></span>
+                <span class="git-file-stage" title="Stage">+</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Commit section -->
+        <div class="git-commit-area">
+          <div class="git-commit-title">
+            Commit <span class="hint">(2 staged)</span>
+          </div>
+          <textarea class="git-commit-input" placeholder="Commit message…">feat(acp): add protocol version negotiation</textarea>
+          <div class="git-commit-actions">
+            <button class="git-commit-btn">✨ Generate</button>
+            <div class="git-commit-spacer"></div>
+            <button class="git-commit-btn">⌥ Commit</button>
+            <button class="git-commit-btn primary">↑ Push</button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Files panel -->
+    <div class="right-content" id="tab-files" style="display:none;">
+      <div class="files-panel">
+        <div class="tree-item"><span class="chevron">▼</span><span class="file-icon">📁</span> src</div>
+        <div class="tree-item nested-1"><span class="chevron">▼</span><span class="file-icon">📁</span> acp</div>
+        <div class="tree-item nested-2"><span class="file-icon">📄</span> types.ts</div>
+        <div class="tree-item nested-2"><span class="file-icon">📄</span> methods.ts</div>
+        <div class="tree-item nested-2"><span class="file-icon">📄</span> reducer.ts</div>
+        <div class="tree-item nested-2"><span class="file-icon">📝</span> workspace-init.ts</div>
+        <div class="tree-item nested-1"><span class="chevron">▶</span><span class="file-icon">📁</span> tauri</div>
+        <div class="tree-item nested-1"><span class="chevron">▶</span><span class="file-icon">📁</span> components</div>
+        <div class="tree-item"><span class="chevron">▶</span><span class="file-icon">📁</span> test</div>
+        <div class="tree-item"><span class="file-icon">📄</span> package.json</div>
+        <div class="tree-item"><span class="file-icon">📄</span> tsconfig.json</div>
+      </div>
+    </div>
+
+  </aside>
+
+</div>
+
+<nav class="prototype-nav">
+  <a href="index.html">Index</a>
+  <a href="permission.html">Permission</a>
+  <a href="first-run.html">First Run</a>
+</nav>
+
+<script>
+// Workspace collapse/expand
+function toggleWorkspace(id) {
+  document.getElementById(id).classList.toggle('collapsed');
+}
+
+// Popup menu
+function togglePopup(event, popupId) {
+  const popup = document.getElementById(popupId);
+  const allPopups = document.querySelectorAll('.popup-menu');
+  const wasOpen = popup.classList.contains('open');
+
+  allPopups.forEach(p => p.classList.remove('open'));
+  if (!wasOpen) {
+    popup.classList.add('open');
+    const rect = event.currentTarget.getBoundingClientRect();
+    popup.style.top = (rect.bottom + 4) + 'px';
+    popup.style.left = rect.right + 'px';
+    // Adjust if overflow right
+    requestAnimationFrame(() => {
+      const pr = popup.getBoundingClientRect();
+      if (pr.right > window.innerWidth) {
+        popup.style.left = (window.innerWidth - pr.width - 8) + 'px';
+      }
+    });
+  }
+}
+
+// Close popup on outside click
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.popup-menu') && !e.target.closest('.ws-act-btn')) {
+    document.querySelectorAll('.popup-menu').forEach(p => p.classList.remove('open'));
+  }
+});
+
+// Terminal toggle (visual only)
+let terminalOpen = false;
+function toggleTerminal(evt) {
+  terminalOpen = !terminalOpen;
+  const btn = evt.currentTarget;
+  btn.classList.toggle('active', terminalOpen);
+}
+
+// Sidebar toggles
+function toggleSidebar(side, btn) {
+  const sb = document.querySelector(side === 'left' ? '.sidebar' : '.right-sidebar');
+  if (!sb) return;
+  const willHide = sb.style.display !== 'none';
+  sb.style.display = willHide ? 'none' : '';
+  btn.classList.toggle('active', !willHide);
+}
+
+// Send/Stop dual-state button: idle=Send, streaming=Stop
+let agentStreaming = false;
+function toggleSendStop() {
+  const btn = document.getElementById('send-stop-btn');
+  agentStreaming = !agentStreaming;
+  btn.classList.toggle('stop', agentStreaming);
+  btn.title = agentStreaming ? 'Stop' : 'Send';
+  // Update placeholder hint
+  const input = document.querySelector('.composer-input');
+  if (input) input.disabled = agentStreaming;
+}
+
+// Enter to send (when not streaming)
+document.querySelector('.composer-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !agentStreaming) {
+    e.preventDefault();
+    toggleSendStop();
+  }
+});
+
+// Tool card expand
+document.querySelectorAll('.tool-header').forEach(h => {
+  h.addEventListener('click', () => {
+    const detail = h.nextElementSibling;
+    if (detail) detail.style.display = detail.style.display === 'none' ? 'block' : 'block';
+  });
+});
+
+</script>
+</body>
+</html>
