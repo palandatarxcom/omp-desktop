@@ -1,5 +1,7 @@
 # AGENTS.md - Oh My Pi Desktop Agent Guide
 
+> This is a root-level project contract document, not a README. It coexists with CLAUDE.md's "don't create docs unless asked" rule because it is authored by Dr. Lin and defines project-specific agent constraints.
+
 <EXTREMELY_IMPORTANT>
 
 CRITICAL: If a skill exists for your task, you MUST use it. Do not rely on memory or confidence. Missing a relevant skill is failed work.
@@ -21,7 +23,9 @@ Rule #4: This repo is a standalone Tauri desktop GUI prototype. The Oh My Pi age
 When starting work, read in this order:
 
 1. **This file**: scope, architecture boundaries, hard rules, and workflow.
+1b. **Architecture codemap**: `ARCHITECTURE.md` — where things live, boundaries, invariants.
 2. **Primary design spec**: `docs/superpowers/specs/2026-07-03-desktop-gui-design.md`.
+2b. **Editor and terminal addendum**: `docs/superpowers/specs/2026-07-04-editor-and-terminal.md`.
 3. **Implementation plan**: `docs/superpowers/plans/2026-07-03-desktop-gui.md`.
 4. **Browser addendum, when touching browser/WebView work**: `docs/superpowers/specs/2026-07-03-in-app-browser-tauri-multiwebview.md`.
 5. **HTML prototypes, when implementing UI**:
@@ -33,6 +37,8 @@ When starting work, read in this order:
 6. **Reference repos, only for patterns**:
    - `../openchamber` for layout and desktop UI patterns.
    - `../palangent-feature-timesheet` for Tauri packaging patterns.
+7. **Lessons learned**: `docs/lessons-learned-2026-07-04.md` — root cause analysis of bugs found in code review. Read before starting implementation to avoid repeating mistakes.
+8. **Whitebox testing rules**: `docs/superpowers/specs/whitebox-testing-rules.md` — systematic whitebox testing methodology. Follow when reviewing or verifying implementations.
 
 Read only what the task needs. Do not front-load every document.
 
@@ -51,7 +57,7 @@ The desktop app:
 - Launches `omp acp` as a child process.
 - Initializes and authenticates through ACP.
 - Creates, loads, resumes, prompts, cancels, and closes ACP sessions.
-- Renders transcript messages, tool calls, diffs, permission requests, terminal output, and raw diagnostic frames.
+- Renders transcript messages, tool calls, diffs, permission requests, tool command output, local terminal panels, and raw diagnostic frames.
 - Lets the user choose workspaces and inspect session state through a desktop shell.
 
 The desktop app does **not**:
@@ -69,13 +75,16 @@ The desktop app does **not**:
 
 Paths such as `packages/coding-agent/...`, `packages/tui`, `acp-agent.ts`, `acp-client-bridge.ts`, `acp-event-mapper.ts`, `acp-mode.ts`, `MCPManager`, and `@oh-my-pi/omp-stats` refer to the **external oh-my-pi agent repository**, not this `omp-desktop` repo.
 
-Known backend facts from the design spec:
+Known backend facts from the design spec (for the full list of files, inspect `src-tauri/src/` directly):
 
 - `packages/coding-agent/src/commands/acp.ts` exposes `omp acp`.
 - `acp-mode.ts` runs ACP over NDJSON stdio.
 - `acp-agent.ts` owns ACP lifecycle methods and dynamic session configuration.
 - `acp-client-bridge.ts` maps client file, terminal, and permission capabilities.
 - `acp-event-mapper.ts` maps internal tool/session events into ACP updates.
+- The Rust backend in `src-tauri/src/` has 9 modules: `main`, `lib`, `state`, `commands`, `transport`, `acp`, `security`, `workspace`, `errors`. See `ARCHITECTURE.md` for what each owns.
+
+Editor and terminal architecture is defined in `docs/superpowers/specs/2026-07-04-editor-and-terminal.md`. It adds a future Rust `terminal.rs` module and `TerminalRegistry` for local PTY sessions; those are pending implementation and are not part of the current module count above.
 
 Do not duplicate MCP, plugin, model, skill, slash-command, or agent-session logic in this repo. The agent backend owns those concerns.
 
@@ -90,7 +99,7 @@ Do not duplicate MCP, plugin, model, skill, slash-command, or agent-session logi
 - Desktop: Tauri 2, Rust 2024.
 - Protocol: ACP JSON-RPC over stdio.
 - Tauri plugins: `@tauri-apps/api`, `@tauri-apps/plugin-dialog`, `@tauri-apps/plugin-opener`.
-- Tests: Bun tests for frontend logic; Rust unit tests for transport and path-scope logic.
+- Tests: Bun tests for frontend logic; Rust unit tests for transport, path-scope logic, and terminal lifecycle as implemented.
 
 ### Runtime Layers
 
@@ -99,7 +108,7 @@ Do not duplicate MCP, plugin, model, skill, slash-command, or agent-session logi
    - Does not own agent behavior.
 
 2. **Rust Tauri backend**
-   - Owns native and process concerns: locating/launching `omp acp`, child lifecycle, NDJSON framing, request/response correlation, write serialization, stdout/stderr separation, diagnostics, native dialogs, notifications, and scoped Tauri commands.
+   - Owns native and process concerns: locating/launching `omp acp`, child lifecycle, NDJSON framing, request/response correlation, write serialization, stdout/stderr separation, diagnostics, native dialogs, notifications, scoped Tauri commands, and local PTY terminal lifecycle when the editor-terminal addendum is in scope.
    - Does not own the GUI domain reducer.
 
 3. **External Oh My Pi agent backend**
@@ -120,39 +129,44 @@ Do not make RPC the prototype's main protocol.
 ## Current Project Shape
 
 This repo is intended to be standalone. It must not depend on a parent monorepo config.
-
-Planned root files include:
+Current root structure (run `bun run check && bun test --parallel` for real status):
 
 ```text
 omp-desktop/
 ├── AGENTS.md
-├── package.json
-├── tsconfig.json
-├── biome.json
-├── index.html
+├── ARCHITECTURE.md           # codemap, boundaries, invariants
+├── CHANGELOG.md
+├── package.json              # standalone, name "omp-desktop"
+├── tsconfig.json             # self-contained, ES2024 + React JSX
+├── biome.json                # standalone Biome config
+├── bunfig.toml               # bun test preload (jsdom)
+├── index.html                # Vite entry
 ├── vite.config.ts
 ├── prototype/                # HTML prototypes + icon source
 │   ├── assets/               # generated PNG icons (from pi-white.icns)
 │   └── pi-white.icns         # application icon source (π logo)
-├── docs/
-│   └── superpowers/
-│       ├── specs/
-│       └── plans/
+├── docs/superpowers/         # specs + plans
 ├── src/
-│   ├── acp/
-│   ├── browser/              # only after browser addendum PoC gate
-│   ├── components/
-│   ├── security/
-│   ├── store/
-│   └── tauri/
+│   ├── acp/                  # types, methods, reducer, session-client
+│   ├── components/           # layout, chat, tools, permissions, git, onboarding, files, terminal, dev
+│   ├── security/             # escape, markdown, ansi, SafeHtml
+│   ├── store/                # gui-store, backend-effects, workspace-flow
+│   ├── tauri/                # types, ipc (typed wrapper)
+│   ├── styles/app.css
+│   ├── app.tsx               # App composition
+│   └── main.tsx              # React bootstrap
 ├── src-tauri/
-│   ├── capabilities/
-│   └── src/
-├── scripts/
-└── test/
+│   ├── Cargo.toml            # standalone Tauri 2 crate
+│   ├── tauri.conf.json
+│   ├── capabilities/default.json
+│   ├── entitlements.plist
+│   ├── icons/                # generated from prototype/pi-white.icns
+│   └── src/                  # main, lib, state, commands, transport, acp, security, workspace, errors
+├── scripts/                  # check-rust, build.sh, version, smoke-acp
+└── test/                     # acp, ipc, reducer, security + fixtures
 ```
 
-Follow the implementation plan for exact files. Do not invent parallel structures.
+See `ARCHITECTURE.md` for what each area owns, which boundaries matter, and the **Known Uncertainties / Pending Work** section for unfinished items (git panel data source, diff computation, and editor/terminal implementation).
 
 ---
 
@@ -161,7 +175,7 @@ Follow the implementation plan for exact files. Do not invent parallel structure
 Use these phases unless the task is truly trivial:
 
 1. **Scope and requirements**
-   - Read the relevant design/plan/prototype sections.
+   - Read `ARCHITECTURE.md` to find where things live.
    - Use required skills before acting.
    - Clarify with Dr. Lin only when repo context cannot answer.
 
@@ -181,8 +195,8 @@ Use these phases unless the task is truly trivial:
 
 5. **Review and cleanup**
    - Remove dead code, placeholders, and unused abstractions.
-   - Keep docs/spec/plan consistency when behavior changes.
-   - Request code review before merge-sized completion.
+   - Update `ARCHITECTURE.md` when module boundaries or invariants change.
+   - Pre-commit hook runs `lint-staged` (biome check --write on TS/TSX, rustfmt on .rs). Ensure staged files pass.
 
 ### Worktree Rule
 
@@ -216,7 +230,7 @@ bun run tauri dev
 ./scripts/build.sh current
 ```
 
-If a command is not scaffolded yet, do not pretend it ran. State that the project phase has not created it yet.
+All commands are scaffolded. Run `bun run check` to verify toolchain health.
 
 ---
 
@@ -224,12 +238,20 @@ If a command is not scaffolded yet, do not pretend it ran. State that the projec
 
 ### Primary
 
+- Architecture: `ARCHITECTURE.md`
 - Design: `docs/superpowers/specs/2026-07-03-desktop-gui-design.md`
 - Plan: `docs/superpowers/plans/2026-07-03-desktop-gui.md`
 
 ### Feature Addenda
 
 - Browser/WebView: `docs/superpowers/specs/2026-07-03-in-app-browser-tauri-multiwebview.md`
+- Editor and terminal panels: `docs/superpowers/specs/2026-07-04-editor-and-terminal.md`
+- Session list and ACP wiring: `docs/superpowers/specs/2026-07-04-session-list-and-agent-chat-acp-wiring.md`
+
+### Quality and Review
+
+- Lessons learned: `docs/lessons-learned-2026-07-04.md` — root cause analysis of bugs found during code review.
+- Whitebox testing rules: `docs/superpowers/specs/whitebox-testing-rules.md` — systematic testing methodology for spec traceability and side-effect verification.
 
 ### UI Prototypes
 
@@ -257,12 +279,12 @@ Use the OpenChamber desktop layout as a visual baseline, adapted to ACP-derived 
 
 Target shell:
 
-- Top toolbar with workspace/session context, ACP status, context usage, usage/MCP popovers, terminal toggle, and sidebar toggles.
-- Left sidebar as a workspace → sessions collapsible tree. Each workspace row is a tree node with a chevron that collapses/expands its sessions subtree. Sessions indent underneath; forked or child sessions indent one level deeper. Each workspace row shows a hover toolbar: `+` (New Session) and `⋯` (popup menu: Rename, Close Project). The active session is highlighted with a left-border accent. Footer shows the detected `omp` version and binary path.
-- Center pane stack with agent chat, file editor/browser, and terminal.
+- Top toolbar with workspace/session context, ACP status, context usage, usage/MCP popovers, editor toggle, terminal toggle, and sidebar toggles.
+- Left sidebar as a workspace → sessions collapsible tree with hover toolbar actions (New Session, popup menu). Active session highlighted. Footer shows detected `omp` version. Align with `prototype/chat.html` for exact behavior.
+- Center workbench: chat pane (always visible) + optional editor panel (CodeMirror 6, multi-tab) + optional bottom terminal dock (xterm.js + Rust PTY). The editor and terminal panels are defined in `docs/superpowers/specs/2026-07-04-editor-and-terminal.md` — that spec is the source of truth, not the HTML prototype.
 - Right sidebar with `git` and `files` tabs in the prototype.
 
-The design spec originally discusses context/browser patterns; the current prototype right sidebar excludes a context tab. Browser work must follow the browser addendum when it becomes active scope.
+The design spec originally discusses context/browser patterns; the current prototype right sidebar excludes a context tab. Browser work must follow the browser addendum when it becomes active scope. Editor and terminal panels follow the editor-terminal addendum.
 
 ### Composer
 
@@ -329,6 +351,7 @@ The GUI renders hostile content. Treat rendering and native access as separate t
 - Sanitize Markdown through an allowlist renderer.
 - Disable arbitrary HTML unless a later decision adds a sandboxed renderer.
 - Sanitize ANSI-to-HTML terminal output.
+- Local PTY output is rendered by xterm.js and routed outside the reducer; do not convert high-volume PTY chunks into generic `SafeHtml` or persisted GUI state. Escape/sanitize applies when terminal text is copied into logs, previews, or developer details.
 - Show raw protocol data only in an escaped developer details pane.
 - Open external links in the system browser by default unless the user explicitly opens them in an isolated browser panel.
 
@@ -415,6 +438,10 @@ Required test themes from the plan:
 - Untrusted rendering safety.
 - Fixture coverage.
 - Rust NDJSON framing, write serialization, stdout/stderr separation, and child lifecycle.
+- Editor open/select/close state, dirty buffers, and revision-aware save conflicts.
+- Terminal tab lifecycle, output routing outside the reducer, resize/input handling, and no orphan PTYs.
+- Rust PTY spawn/input/resize/close and workspace/app-exit cleanup.
+- Tauri command ACL coverage for terminal commands.
 
 Prefer behavior assertions over render-only assertions. For UI work, compare against the HTML prototypes.
 
@@ -431,7 +458,7 @@ Follow this order unless the approved plan says otherwise:
 5. Wire Tauri IPC and process lifecycle.
 6. Implement shell layout from prototypes.
 7. Implement permission UX and stale controls.
-8. Implement panels in this order: git panel (full design — branch selector, upstream sync pill, staged/unstaged groups, commit area; see spec Git Tab section + `prototype/chat.html`), then file browser and terminal output panels (stub-level in v1).
+8. Implement panels: git panel (see spec Git Tab section + `prototype/chat.html`), then editor and terminal panels per `docs/superpowers/specs/2026-07-04-editor-and-terminal.md` (CodeMirror editor, xterm.js terminal, Rust PTY backend).
 9. Add browser/WebView only under the browser addendum's PoC gates.
 10. Package only after protocol and UI contracts work.
 
@@ -449,10 +476,15 @@ Do not start with broad visual polish before transport, reducer, and security co
 - Rendering Markdown, terminal, diff, or raw frame data as trusted HTML.
 - Replacing ACP tool diffs with unrelated local GUI diffs.
 - Using RPC as the default protocol because it feels easier.
+- Discarding objects needed for later operations (e.g., `pair.master` used for writer/reader then thrown away — resize capability silently lost).
+- Shipping placeholder threads that do nothing (`let _ = (...)`) with comments explaining the gap.
+- Deleting code to fix lint warnings without checking spec requirements (e.g., `clampOpenPaths` removed for unused-variable lint, losing tab cap enforcement).
+- Passing stale closure values into async handlers after `await` (e.g., `buffer.content` captured at render time, not re-read after save).
+- Treating "all tests pass" as "the feature works" when tests only cover state mutations, not side effects.
 - Copying Palangent's broad Tauri permissions.
 - Claiming browser Inspect screenshot parity before the child-WebView capture PoC passes.
 
 ---
 
-**Last Updated**: 2026-07-03  
+**Last Updated**: 2026-07-04  
 **Maintainers**: Dr. Lin & Mr. Spock
