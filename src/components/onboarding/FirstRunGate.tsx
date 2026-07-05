@@ -16,7 +16,6 @@ export function FirstRunGate({ shell }: { shell: React.ReactNode }) {
 	dispatchRef.current = dispatch;
 	const [ompPath, setOmpPath] = useState<string | undefined>();
 	const [firstRun, setFirstRun] = useState<FirstRunState>({ kind: "checking" });
-	// biome-ignore lint/correctness/useExhaustiveDependencies: one-shot detection on mount; dispatch via ref
 	useEffect(() => {
 		let cancelled = false;
 		void ipc.locateOmp().then(result => {

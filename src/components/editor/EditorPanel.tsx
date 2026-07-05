@@ -70,6 +70,11 @@ export function EditorPanel() {
 
 	useEffect(() => {
 		if (workspaceId && selectedPath) {
+			// loadFile is a useCallback whose closure captures workspaceId, and its
+			// buffer writes are keyed by that captured workspaceId via runtime.setBuffer.
+			// If the user switches workspaces mid-load, the async read still resolves
+			// into the ORIGINAL workspace's buffer — never the newly-selected one — so
+			// this is safe across workspace switches without a cancellation guard.
 			void loadFile(selectedPath);
 		}
 	}, [workspaceId, selectedPath, loadFile]);

@@ -87,6 +87,10 @@ export function WorkspaceTree() {
 
 	async function closeProject(workspaceId: string) {
 		await ipc.stopWorkspace(workspaceId);
+		// A process_exit event may arrive between stopWorkspace and this dispatch.
+		// That is safe: process_exit with code === 0 is ignored by backend-effects
+		// (C4), and even a stray non-zero exit dispatches workspace_crashed, whose
+		// reducer no-ops once workspace_closed has removed the workspace from state.
 		dispatch({ type: "workspace_closed", workspaceId });
 		setMenuFor(null);
 	}

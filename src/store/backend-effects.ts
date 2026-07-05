@@ -59,11 +59,17 @@ export function useBackendEvents() {
 					return;
 				}
 				if (event.type === "process_exit") {
-					dispatch({
-						type: "workspace_crashed",
-						workspaceId: event.workspaceId,
-						message: `Process exited with code ${event.code ?? "unknown"}`,
-					});
+					// Only treat as crash if the exit was abnormal (non-zero or unknown).
+					// A clean exit (code === 0) is expected from stop_workspace / closeProject
+					// and must NOT mark the workspace as crashed. code === null (unknown) is
+					// conservatively treated as abnormal.
+					if (event.code !== 0) {
+						dispatch({
+							type: "workspace_crashed",
+							workspaceId: event.workspaceId,
+							message: `Process exited with code ${event.code ?? "unknown"}${event.signal ? ` (signal: ${event.signal})` : ""}`,
+						});
+					}
 				}
 			});
 			if (disposed) {

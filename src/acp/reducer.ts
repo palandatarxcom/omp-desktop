@@ -139,14 +139,17 @@ export function reduceGuiState(state: GuiState = initialGuiState, action: GuiAct
 			return markWorkspaceSessionsReadOnly(state, action.workspaceId);
 		case "turn_cancelled":
 			return markSessionCancelled(state, action.sessionId);
-		case "permission_answered":
+		case "permission_answered": {
+			const existing = state.pendingApprovals[action.requestId];
+			if (!existing) return state;
 			return {
 				...state,
 				pendingApprovals: {
 					...state.pendingApprovals,
-					[action.requestId]: { ...state.pendingApprovals[action.requestId], stale: true },
+					[action.requestId]: { ...existing, stale: true },
 				},
 			};
+		}
 		case "session_selected": {
 			const workspace = state.workspaces[action.workspaceId];
 			const session = state.sessions[action.sessionId];
@@ -1004,8 +1007,14 @@ function isConfigOption(value: unknown): value is GuiConfigOption {
 	);
 }
 
+const ALLOWED_PERMISSION_KINDS = new Set(["allow_once", "allow_always", "reject_once", "reject_always"]);
 function isPermissionOption(value: unknown): value is ApprovalRequest["options"][number] {
-	return isRecord(value) && typeof value.optionId === "string" && typeof value.name === "string";
+	return (
+		isRecord(value) &&
+		typeof value.optionId === "string" &&
+		typeof value.name === "string" &&
+		(typeof value.kind !== "string" || ALLOWED_PERMISSION_KINDS.has(value.kind))
+	);
 }
 
 function isAffectedFile(value: unknown): value is ApprovalRequest["affectedFiles"][number] {

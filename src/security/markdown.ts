@@ -1,8 +1,41 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
-const ALLOWED_TAGS = ["a", "blockquote", "br", "code", "em", "li", "ol", "p", "pre", "strong", "ul"];
-const ALLOWED_ATTR = ["href", "title", "rel"];
+const ALLOWED_TAGS = [
+	"a",
+	"blockquote",
+	"br",
+	"code",
+	"em",
+	"li",
+	"ol",
+	"p",
+	"pre",
+	"strong",
+	"ul",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+	"hr",
+	"img",
+	"table",
+	"thead",
+	"tbody",
+	"tr",
+	"th",
+	"td",
+	"del",
+	"ins",
+	"sup",
+	"sub",
+	"dl",
+	"dt",
+	"dd",
+];
+const ALLOWED_ATTR = ["href", "title", "rel", "src", "alt", "colspan", "rowspan"];
 
 // DOMPurify's default export binds to `globalThis` at module load; in non-browser
 // test runtimes that yields a no-op instance. Explicitly bind to the live window

@@ -51,7 +51,14 @@ pub fn list_files(cwd: &Path, relative: Option<&Path>) -> CommandResult<Vec<File
             });
         }
     }
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries.sort_by(|a, b| {
+        // Directories first, then case-insensitive name for UX-friendly ordering.
+        match (a.is_dir, b.is_dir) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.path.to_lowercase().cmp(&b.path.to_lowercase()),
+        }
+    });
     Ok(entries)
 }
 

@@ -13,7 +13,11 @@ import type { SessionId, WorkspaceId } from "../acp/types";
 import type { DesktopIpc } from "../tauri/ipc";
 
 export function createWorkspaceId(cwd: string): WorkspaceId {
-	return `workspace:${cwd}`;
+	// Lowercase for case-insensitive filesystem deduplication: on macOS and
+	// Windows, ~/Foo and ~/foo are the same directory and must map to one
+	// workspace. The original (display) cwd is preserved separately in
+	// WorkspaceState.cwd, so this canonicalization only affects the ID.
+	return `workspace:${cwd.toLowerCase()}`;
 }
 
 /**
