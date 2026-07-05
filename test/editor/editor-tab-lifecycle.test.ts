@@ -89,7 +89,8 @@ describe("editor tab lifecycle — whitebox edge cases", () => {
 		state = reduceGuiState(state, { type: "editor_tab_selected", workspaceId: "w1", path: "b.ts" });
 		state = reduceGuiState(state, { type: "editor_tab_closed", workspaceId: "w1", path: "a.ts" });
 		expect(state.editor.selectedPathByWorkspace.w1).toBe("b.ts");
-		expect(state.editor.openPathsByWorkspace.w1).toEqual(["b.ts", "c.ts"]);
+		// Selecting b moved it to MRU (end) position: [a, c, b]; closing a leaves [c, b].
+		expect(state.editor.openPathsByWorkspace.w1).toEqual(["c.ts", "b.ts"]);
 	});
 
 	test("panel toggle preserves tabs and selection", () => {
@@ -151,5 +152,69 @@ describe("editor tab lifecycle — whitebox edge cases", () => {
 		state = reduceGuiState(state, { type: "editor_tab_closed", workspaceId: "w1", path: "b.ts" });
 		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "b.ts" });
 		expect(state.editor.openPathsByWorkspace.w1).toEqual(["a.ts", "c.ts", "b.ts"]);
+	});
+
+	test("opening 21st tab evicts least-recently-used clean tab", () => {
+		const paths = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
+		let state = openTabs(...paths);
+		expect(state.editor.openPathsByWorkspace.w1.length).toBe(20);
+		// Open one more — cap is 20, LRU (f0.ts) should be evicted, new tab selected.
+		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "new.ts" });
+		expect(state.editor.openPathsByWorkspace.w1.length).toBe(20);
+		expect(state.editor.openPathsByWorkspace.w1).not.toContain("f0.ts");
+		expect(state.editor.openPathsByWorkspace.w1).toContain("new.ts");
+		expect(state.editor.selectedPathByWorkspace.w1).toBe("new.ts");
+	});
+
+	test("dirty tabs are never evicted by the cap", () => {
+		const paths = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
+		let state = openTabs(...paths);
+		// Mark the LRU tab (f0.ts) dirty — it must not be evicted.
+		state = reduceGuiState(state, {
+			type: "editor_buffer_marked_dirty",
+			workspaceId: "w1",
+			path: "f0.ts",
+			dirty: true,
+		});
+		// Open one more — all other tabs are clean; f1.ts is the first clean LRU.
+		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "new.ts" });
+		expect(state.editor.openPathsByWorkspace.w1).toContain("f0.ts");
+		expect(state.editor.openPathsByWorkspace.w1).not.toContain("f1.ts");
+		expect(state.editor.openPathsByWorkspace.w1).toContain("new.ts");
+	});
+
+	test("all-dirty overflow allowed to exceed cap", () => {
+		const paths = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
+		let state = openTabs(...paths);
+		for (const p of paths) {
+			state = reduceGuiState(state, {
+				type: "editor_buffer_marked_dirty",
+				workspaceId: "w1",
+				path: p,
+				dirty: true,
+			});
+		}
+		// Every tab dirty — cap exceeded rather than dropping unsaved work.
+		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "new.ts" });
+		expect(state.editor.openPathsByWorkspace.w1.length).toBe(21);
+		expect(state.editor.openPathsByWorkspace.w1).toContain("new.ts");
+	});
+
+	test("selecting a tab moves it to MRU (end) position", () => {
+		let state = openTabs("a.ts", "b.ts", "c.ts");
+		state = reduceGuiState(state, { type: "editor_tab_selected", workspaceId: "w1", path: "a.ts" });
+		expect(state.editor.openPathsByWorkspace.w1).toEqual(["b.ts", "c.ts", "a.ts"]);
+		expect(state.editor.selectedPathByWorkspace.w1).toBe("a.ts");
+	});
+
+	test("LRU eviction uses MRU order after selects", () => {
+		// Open 20, select the first one (making it MRU), then open 21st — f1 should evict, not f0.
+		const paths = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
+		let state = openTabs(...paths);
+		state = reduceGuiState(state, { type: "editor_tab_selected", workspaceId: "w1", path: "f0.ts" });
+		// After select: [f1..f19, f0]
+		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "new.ts" });
+		expect(state.editor.openPathsByWorkspace.w1).not.toContain("f1.ts");
+		expect(state.editor.openPathsByWorkspace.w1).toContain("f0.ts");
 	});
 });
