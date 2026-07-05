@@ -304,7 +304,8 @@ In-app browser functionality is designed but **not implemented**. When activated
 - **Terminal process-tree cleanup:** PTY cleanup must prove no shell-spawned descendants survive close/workspace close/app exit. Direct child death is not enough.
 - **Terminal natural exit:** Natural shell exit must be reaped exactly once, should surface the real exit code if the spec requires it, and must reject input after exit.
 - **Editor async races:** Editor load/save paths must preserve user edits typed during in-flight reads or writes and must keep revision metadata consistent with disk writes.
-- **Browser/WebView isolation:** Browser/preview WebViews are blocked until a PoC proves they cannot reach privileged app-defined commands.
+- **Browser/WebView isolation:** Browser/preview WebViews are blocked until a PoC proves they cannot reach privileged app-defined commands. Tauri 2 app-defined commands (`#[tauri::command]`) are NOT gated by the capability ACL — that system only restricts plugin/core commands. The `invoke_handler` registered on `Builder` in `lib.rs` is shared by ALL webviews in the app. A future browser/preview WebView that inherits the same invoke handler will have full access to terminal/workspace/ACP commands. **Precondition for browser addendum:** browser webviews must be created without app invoke handler registration, or invoke must be unavailable in their context.
+- **CSP `style-src 'unsafe-inline'`:** Required by xterm.js inline styles and CodeMirror theme injection. `script-src` is strict (`'self'` only). If a future markdown renderer sets inline styles, audit for XSS surface. See `tauri.conf.json:24`.
 
 ## Staleness Policy
 
