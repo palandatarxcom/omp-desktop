@@ -57,39 +57,60 @@ export function EditorPanel() {
 		}
 	}, [workspaceId, selectedPath, loadFile]);
 
-	const handleChange = (content: string) => {
-		if (!workspaceId || !selectedPath) return;
-		runtime.updateContent(workspaceId, selectedPath, content);
-		const wasDirty = dirtyPaths.includes(selectedPath);
-		const isDirty = content !== buffer?.savedContent;
+	const handleChangeForPath = (path: string) => (content: string) => {
+		if (!workspaceId) return;
+		runtime.updateContent(workspaceId, path, content);
+		const buf = runtime.getBuffer(workspaceId, path);
+		const wasDirty = dirtyPaths.includes(path);
+		const isDirty = content !== buf?.savedContent;
 		if (wasDirty !== isDirty) {
-			dispatch({ type: "editor_buffer_marked_dirty", workspaceId, path: selectedPath, dirty: isDirty });
+			dispatch({ type: "editor_buffer_marked_dirty", workspaceId, path, dirty: isDirty });
 		}
 	};
 
-	const handleSave = async () => {
-		if (!workspaceId || !selectedPath || !buffer) return;
-		runtime.setBuffer(workspaceId, selectedPath, { ...buffer, saving: true });
+	const handleSaveForPath = (path: string) => async () => {
+		if (!workspaceId) return;
+		const buf = runtime.getBuffer(workspaceId, path);
+		if (!buf) return;
+		// Capture the exact content being written BEFORE the async save.
+		// Reading buf.content after await would get stale closure content.
+		const contentToSave = buf.content;
+		runtime.setBuffer(workspaceId, path, { ...buf, saving: true });
 		try {
 			const result = await ipc.writeWorkspaceFile({
 				workspaceId,
-				path: selectedPath,
-				content: buffer.content,
-				expectedRevision: buffer.revision || undefined,
+				path,
+				content: contentToSave,
+				expectedRevision: buf.revision || undefined,
 			});
-			// Read latest content from runtime — user may have typed during the async save.
-			const latestContent = runtime.getBuffer(workspaceId, selectedPath)?.content ?? buffer.content;
-			runtime.markSaved(workspaceId, selectedPath, latestContent, result.revision);
-			dispatch({ type: "editor_buffer_marked_dirty", workspaceId, path: selectedPath, dirty: false });
-			dispatch({ type: "editor_file_changed_on_disk", workspaceId, path: selectedPath, changed: false });
-		} catch (error) {
-			const code =
-				error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : "";
-			if (code === "file_changed_on_disk") {
-				runtime.markConflict(workspaceId, selectedPath, "File changed on disk. Reload to see the latest version.");
-				dispatch({ type: "editor_file_changed_on_disk", workspaceId, path: selectedPath, changed: true });
+			// After save resolves, re-read the LATEST buffer — user may have typed during save.
+			const latest = runtime.getBuffer(workspaceId, path);
+			if (!latest) return;
+			if (latest.content === contentToSave) {
+				// No edits during save — fully mark saved.
+				runtime.markSaved(workspaceId, path, contentToSave, result.revision);
+				dispatch({ type: "editor_buffer_marked_dirty", workspaceId, path, dirty: false });
+				dispatch({ type: "editor_file_changed_on_disk", workspaceId, path, changed: false });
 			} else {
-				runtime.markConflict(workspaceId, selectedPath, error instanceof Error ? error.message : "Save failed");
+				// User typed during save. Only update savedContent/revision for what was
+				// actually persisted; keep latest.content as the working buffer (still dirty).
+				runtime.setBuffer(workspaceId, path, {
+					...latest,
+					savedContent: contentToSave,
+					revision: result.revision,
+					saving: false,
+					conflict: undefined,
+				});
+				dispatch({ type: "editor_file_changed_on_disk", workspaceId, path, changed: false });
+			}
+		} catch (error) {
+			const isConflict =
+				error !== null && typeof error === "object" && "code" in error && error.code === "file_changed_on_disk";
+			if (isConflict) {
+				runtime.markConflict(workspaceId, path, "File changed on disk. Reload to see the latest version.");
+				dispatch({ type: "editor_file_changed_on_disk", workspaceId, path, changed: true });
+			} else {
+				runtime.markConflict(workspaceId, path, error instanceof Error ? error.message : "Save failed");
 			}
 		}
 	};
@@ -118,20 +139,33 @@ export function EditorPanel() {
 				<EditorToolbar
 					canSave={Boolean(buffer) && Boolean(buffer?.content !== buffer?.savedContent) && !buffer?.saving}
 					expanded={state.editor.expanded}
-					onSave={() => void handleSave()}
+					onSave={() => {
+						if (selectedPath) void handleSaveForPath(selectedPath)();
+					}}
 					onToggleExpanded={() => dispatch({ type: "editor_panel_expanded_toggled" })}
 					onHide={() => dispatch({ type: "editor_panel_visibility_set", open: false })}
 				/>
 			</header>
 			{buffer?.conflict ? <div className="editor-conflict-banner">{buffer.conflict}</div> : null}
 			{loadError ? <div className="editor-error-banner">{loadError}</div> : null}
-			{buffer && selectedPath ? (
-				<CodeMirrorEditor
-					path={selectedPath}
-					content={buffer.content}
-					onChange={handleChange}
-					onSave={() => void handleSave()}
-				/>
+			{openPaths.length > 0 ? (
+				<div className="editor-views">
+					{openPaths.map(path => {
+						const buf = runtime.getBuffer(workspaceId, path);
+						if (!buf) return null;
+						const isActive = path === selectedPath;
+						return (
+							<div key={path} className="editor-view" style={{ display: isActive ? undefined : "none" }}>
+								<CodeMirrorEditor
+									path={path}
+									content={buf.content}
+									onChange={handleChangeForPath(path)}
+									onSave={() => void handleSaveForPath(path)()}
+								/>
+							</div>
+						);
+					})}
+				</div>
 			) : (
 				<div className="editor-placeholder">Select a file to edit</div>
 			)}

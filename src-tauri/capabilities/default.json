@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main Oh My Pi Desktop window",
+  "description": "Capability for the main Oh My Pi Desktop window. App-defined commands (terminal_*, workspace_*, acp_*, read/write_workspace_file) are NOT gated by Tauri's capability ACL — that system only restricts plugin/core commands. In v1 all app commands are reachable from the main webview. Future browser/preview webviews must be created without invoke_handler registration to prevent command access.",
   "windows": ["main"],
   "permissions": [
     "core:default",

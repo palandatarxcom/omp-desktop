@@ -200,14 +200,22 @@ export function reduceGuiState(state: GuiState = initialGuiState, action: GuiAct
 		case "editor_tab_selected": {
 			const workspace = state.workspaces[action.workspaceId];
 			if (!workspace) return state;
+			const normalized = normalizeUiPath(action.path);
+			const current = state.editor.openPathsByWorkspace[action.workspaceId] ?? [];
+			// Move the selected tab to the end (most-recently-used position).
+			const reordered = current.filter(p => p !== normalized).concat(normalized);
 			return {
 				...state,
 				editor: {
 					...state.editor,
 					open: true,
+					openPathsByWorkspace: {
+						...state.editor.openPathsByWorkspace,
+						[action.workspaceId]: reordered,
+					},
 					selectedPathByWorkspace: {
 						...state.editor.selectedPathByWorkspace,
-						[action.workspaceId]: normalizeUiPath(action.path),
+						[action.workspaceId]: normalized,
 					},
 				},
 			};
@@ -622,7 +630,31 @@ function reduceEditorTabOpened(state: GuiState, workspaceId: WorkspaceId, path: 
 	if (!workspace) return state;
 	const normalized = normalizeUiPath(path);
 	const current = state.editor.openPathsByWorkspace[workspaceId] ?? [];
-	const openPaths = current.includes(normalized) ? current : [...current, normalized];
+	if (current.includes(normalized)) {
+		// Already open — just select it; do not reorder (MRU is driven by select).
+		return {
+			...state,
+			editor: {
+				...state.editor,
+				open: true,
+				selectedPathByWorkspace: {
+					...state.editor.selectedPathByWorkspace,
+					[workspaceId]: normalized,
+				},
+			},
+		};
+	}
+	const MAX_TABS = 20;
+	const openPaths = [...current, normalized];
+	if (openPaths.length > MAX_TABS) {
+		// Evict the least-recently-used CLEAN tab (never the just-opened one, never dirty).
+		const dirty = new Set(state.editor.dirtyPathsByWorkspace[workspaceId] ?? []);
+		const lruIndex = openPaths.findIndex(p => p !== normalized && !dirty.has(p));
+		if (lruIndex >= 0) {
+			openPaths.splice(lruIndex, 1);
+		}
+		// If every tab is dirty, allow exceeding the cap rather than dropping unsaved work.
+	}
 	return {
 		...state,
 		editor: {

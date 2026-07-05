@@ -319,16 +319,25 @@ pub async fn start_workspace(
 }
 
 #[tauri::command]
-pub async fn stop_workspace(state: State<'_, AppState>, workspace_id: String) -> CommandResult<()> {
-    {
+pub async fn stop_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+) -> CommandResult<()> {
+    // Extract sessions under a short lock, then reap on a blocking thread
+    // to avoid blocking the tokio runtime during child.wait() (R1).
+    let sessions = {
         let mut terminals = state.terminals.lock().await;
-        let sessions = terminals.remove_workspace_sessions(&workspace_id);
-        drop(terminals);
-        // kill + wait outside the registry lock
+        terminals.remove_workspace_sessions(&workspace_id)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
         for session in sessions {
-            crate::terminal::reap_terminal_session(session);
+            crate::terminal::reap_terminal_session(session, Some(&app));
         }
-    }
+    })
+    .await
+    .map_err(|e| CommandError::new("terminal_reap_failed", e.to_string()))?;
+
     let transport = {
         let mut workspaces = state.workspaces.lock().await;
         workspaces.remove(&workspace_id).and_then(|w| w.transport)
@@ -465,10 +474,11 @@ pub async fn terminal_create(
     .await
     .map_err(|error| CommandError::new("terminal_spawn_task_failed", error.to_string()))??;
 
-    // 4. Insert session (registry lock — short)
+    // 4. Insert session (registry lock — short). insert() returns an error
+    //    if a duplicate tabId snuck in between validate() and the spawn (B3 TOCTOU).
     {
         let mut terminals = state.terminals.lock().await;
-        terminals.insert(session);
+        terminals.insert(session)?;
     }
 
     Ok(descriptor)
@@ -522,6 +532,7 @@ pub async fn terminal_resize(
 
 #[tauri::command]
 pub async fn terminal_close(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: TerminalCloseRequest,
 ) -> CommandResult<()> {
@@ -531,9 +542,10 @@ pub async fn terminal_close(
         terminals.remove_session(&request.workspace_id, &request.tab_id)
     };
     if let Some(session) = session {
-        // kill + wait outside the registry lock to avoid blocking other terminal commands
+        // kill + wait outside the registry lock to avoid blocking other terminal commands.
+        // Pass the AppHandle so reap emits the real exit code (R6).
         tauri::async_runtime::spawn_blocking(move || {
-            crate::terminal::reap_terminal_session(session);
+            crate::terminal::reap_terminal_session(session, Some(&app));
         })
         .await
         .map_err(|e| CommandError::new("terminal_reap_failed", e.to_string()))?;
