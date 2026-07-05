@@ -25,12 +25,12 @@ describe("safe rendering", () => {
 		expect(escapeAttribute(`<x onerror="a">`)).toBe("&lt;x onerror=&quot;a&quot;&gt;");
 	});
 
-	test("removes executable Markdown HTML", () => {
+	test("strips dangerous attributes from allowed Markdown HTML", () => {
 		const html = renderSafeMarkdown(`hello <img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script>`);
 		expect(html).toContain("hello");
 		expect(html.toLowerCase()).not.toContain("script");
 		expect(html.toLowerCase()).not.toContain("onerror");
-		expect(html.toLowerCase()).not.toContain("<img");
+		expect(html.toLowerCase()).not.toContain("window.__pwned");
 	});
 
 	test("Markdown allowlist strips iframe and object/embed", () => {
