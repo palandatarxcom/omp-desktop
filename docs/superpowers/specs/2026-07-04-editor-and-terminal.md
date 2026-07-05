@@ -313,10 +313,12 @@ Terminal code must not deadlock or block the async runtime.
 - Writer access is serialized per tab. `terminal_input` must not write after `terminal_close` has removed the tab.
 - `terminal_close` uses `spawn_blocking` to reap the child so the tokio executor is not blocked during `wait()`.
 - Duplicate close is safe. A close racing with process exit must produce one final visible `terminal_exit` state and no panic.
+- portable-pty calls `libc::setsid()` in the child's `pre_exec` hook before exec'ing the shell, making the child its own process group leader. `killpg(pid, SIGKILL)` kills the child and all descendants that haven't called `setsid`/`setpgid` themselves. No parent-side `setpgid` is needed — `setsid` is race-free because it runs in the child before exec.
+- Each PTY session has a child watcher thread that polls `try_wait()` every 100ms. When the child exits naturally, the watcher emits `terminal_exit` with the real exit code and sets an `exited` flag. When `reap_terminal_session` is called for explicit close, it checks the `exited` flag and skips `kill()`+`wait()` if the watcher already reaped. Exactly one `terminal_exit` event per session.
 
 ### 5.4 IPC surface
 
-All commands require the main app WebView. Future preview/browser WebViews must not receive these command permissions.
+All commands require the main app WebView. In Tauri 2, app-defined commands (`#[tauri::command]`) are **not** gated by the capability ACL — that system only restricts plugin/core commands. App commands are reachable from any webview that shares the app's invoke handler. To isolate future browser/preview webviews, they must be created in a separate webview that does NOT share the app's `invoke_handler` registration, or `invoke` must be unavailable in their context. The `capabilities/default.json` documents this architectural decision.
 
 | Command | Args | Returns |
 | --- | --- | --- |
@@ -361,11 +363,11 @@ Routing rule:
 
 ### 5.6 Spawn and shell resolution
 
-- Default shell resolution order:
+- Default shell resolution order (v1: Unix/macOS only):
   1. `OMP_TERMINAL_SHELL` if it resolves to an executable file;
   2. `SHELL` on Unix if it resolves to an executable file;
-  3. `/bin/zsh`, `/bin/bash`, `/bin/sh` on Unix;
-  4. `ComSpec`, `pwsh.exe`, `powershell.exe`, `cmd.exe` on Windows.
+  3. `/bin/zsh`, `/bin/bash`, `/bin/sh` on Unix.
+  4. Windows: `ComSpec`, `pwsh.exe`, `powershell.exe`, `cmd.exe` — deferred to post-v1.
 - Initial cwd is the workspace container cwd, matching the cwd used to launch `omp acp`.
 - A caller-provided `cwd` must remain inside the workspace cwd after normalization.
 - Env passes through the parent env with overrides: `TERM=xterm-256color`, `COLORTERM=truecolor`, `LANG=${LANG:-en_US.UTF-8}`, `LC_CTYPE=${LC_CTYPE:-UTF-8}`.
