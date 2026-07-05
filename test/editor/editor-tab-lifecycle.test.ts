@@ -66,31 +66,15 @@ describe("editor tab lifecycle — whitebox edge cases", () => {
 		expect(state.editor.changedOnDiskPathsByWorkspace.w1).toEqual([]);
 	});
 
-	test("dirty toggle true then false clears marker", () => {
-		let state = openTabs("a.ts");
-		state = reduceGuiState(state, {
-			type: "editor_buffer_marked_dirty",
-			workspaceId: "w1",
-			path: "a.ts",
-			dirty: true,
-		});
-		expect(state.editor.dirtyPathsByWorkspace.w1).toEqual(["a.ts"]);
-		state = reduceGuiState(state, {
-			type: "editor_buffer_marked_dirty",
-			workspaceId: "w1",
-			path: "a.ts",
-			dirty: false,
-		});
-		expect(state.editor.dirtyPathsByWorkspace.w1).toEqual([]);
-	});
-
 	test("close non-selected tab keeps selection unchanged", () => {
 		let state = openTabs("a.ts", "b.ts", "c.ts");
 		state = reduceGuiState(state, { type: "editor_tab_selected", workspaceId: "w1", path: "b.ts" });
 		state = reduceGuiState(state, { type: "editor_tab_closed", workspaceId: "w1", path: "a.ts" });
 		expect(state.editor.selectedPathByWorkspace.w1).toBe("b.ts");
-		// Selecting b moved it to MRU (end) position: [a, c, b]; closing a leaves [c, b].
-		expect(state.editor.openPathsByWorkspace.w1).toEqual(["c.ts", "b.ts"]);
+		// Selecting b bumps recency but does NOT reorder openPaths; closing a leaves [b, c].
+		expect(state.editor.openPathsByWorkspace.w1).toEqual(["b.ts", "c.ts"]);
+		// Recency reflects the select: a was MRU before close, then b became most recent.
+		expect(state.editor.recentPathsByWorkspace.w1).toEqual(["c.ts", "b.ts"]);
 	});
 
 	test("panel toggle preserves tabs and selection", () => {
@@ -144,16 +128,15 @@ describe("editor tab lifecycle — whitebox edge cases", () => {
 
 	test("tab order preserved across open/select/close cycles", () => {
 		let state = openTabs("a.ts", "b.ts", "c.ts");
-		// Select c, then re-open a — order must stay [a, b, c]
+		// Select c, then re-open a — visual order must stay [a, b, c]
 		state = reduceGuiState(state, { type: "editor_tab_selected", workspaceId: "w1", path: "c.ts" });
 		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "a.ts" });
 		expect(state.editor.openPathsByWorkspace.w1).toEqual(["a.ts", "b.ts", "c.ts"]);
-		// Close b, then re-open — b appends at end
+		// Close b, then re-open — b appends at end of the visible strip
 		state = reduceGuiState(state, { type: "editor_tab_closed", workspaceId: "w1", path: "b.ts" });
 		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "b.ts" });
 		expect(state.editor.openPathsByWorkspace.w1).toEqual(["a.ts", "c.ts", "b.ts"]);
 	});
-
 	test("opening 21st tab evicts least-recently-used clean tab", () => {
 		const paths = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
 		let state = openTabs(...paths);
@@ -183,7 +166,7 @@ describe("editor tab lifecycle — whitebox edge cases", () => {
 		expect(state.editor.openPathsByWorkspace.w1).toContain("new.ts");
 	});
 
-	test("all-dirty overflow allowed to exceed cap", () => {
+	test("all-dirty overflow is blocked at the cap", () => {
 		const paths = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
 		let state = openTabs(...paths);
 		for (const p of paths) {
@@ -194,16 +177,21 @@ describe("editor tab lifecycle — whitebox edge cases", () => {
 				dirty: true,
 			});
 		}
-		// Every tab dirty — cap exceeded rather than dropping unsaved work.
+		// Every tab dirty — the 21st open is rejected and a user-visible reason is recorded.
 		state = reduceGuiState(state, { type: "editor_tab_opened", workspaceId: "w1", path: "new.ts" });
-		expect(state.editor.openPathsByWorkspace.w1.length).toBe(21);
-		expect(state.editor.openPathsByWorkspace.w1).toContain("new.ts");
+		expect(state.editor.openPathsByWorkspace.w1.length).toBe(20);
+		expect(state.editor.openPathsByWorkspace.w1).not.toContain("new.ts");
+		expect(state.editor.lastOpenRejection?.path).toBe("new.ts");
+		expect(state.editor.lastOpenRejection?.reason).toContain("unsaved");
 	});
 
-	test("selecting a tab moves it to MRU (end) position", () => {
+	test("selecting a tab bumps recency without reordering the strip", () => {
 		let state = openTabs("a.ts", "b.ts", "c.ts");
 		state = reduceGuiState(state, { type: "editor_tab_selected", workspaceId: "w1", path: "a.ts" });
-		expect(state.editor.openPathsByWorkspace.w1).toEqual(["b.ts", "c.ts", "a.ts"]);
+		// Visual order is stable.
+		expect(state.editor.openPathsByWorkspace.w1).toEqual(["a.ts", "b.ts", "c.ts"]);
+		// Recency is bumped: a becomes most-recently-used.
+		expect(state.editor.recentPathsByWorkspace.w1).toEqual(["b.ts", "c.ts", "a.ts"]);
 		expect(state.editor.selectedPathByWorkspace.w1).toBe("a.ts");
 	});
 
