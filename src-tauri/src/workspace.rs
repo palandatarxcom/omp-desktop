@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::errors::{CommandError, CommandResult};
 use crate::security::normalize_child_path;
@@ -133,6 +133,7 @@ pub fn write_file_with_revision(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir() -> PathBuf {

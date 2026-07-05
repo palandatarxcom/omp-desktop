@@ -8,6 +8,8 @@ use crate::transport::AcpTransport;
 
 #[derive(Debug)]
 pub struct WorkspaceProcess {
+    /// Workspace identifier; retained for debugging and future lookups.
+    #[allow(dead_code)]
     pub workspace_id: String,
     pub cwd: PathBuf,
     pub omp_path: PathBuf,

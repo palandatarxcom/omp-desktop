@@ -474,11 +474,23 @@ pub async fn terminal_create(
     .await
     .map_err(|error| CommandError::new("terminal_spawn_task_failed", error.to_string()))??;
 
-    // 4. Insert session (registry lock — short). insert() returns an error
-    //    if a duplicate tabId snuck in between validate() and the spawn (B3 TOCTOU).
+    // 4. Insert session (registry lock — short). insert() returns the
+    //    duplicate session if a tabId snuck in between validate() and the
+    //    spawn (B2 TOCTOU). The caller reaps it OUTSIDE the lock.
     {
         let mut terminals = state.terminals.lock().await;
-        terminals.insert(session)?;
+        match terminals.insert(session) {
+            Ok(()) => {}
+            Err((tab_id, duplicate_session)) => {
+                drop(terminals);
+                tauri::async_runtime::spawn_blocking(move || {
+                    crate::terminal::reap_terminal_session(duplicate_session, None);
+                })
+                .await
+                .map_err(|e| CommandError::new("terminal_reap_failed", e.to_string()))?;
+                return Err(CommandError::new("terminal_tab_exists", tab_id));
+            }
+        }
     }
 
     Ok(descriptor)
@@ -499,7 +511,7 @@ pub async fn terminal_input(
     // and perform the blocking write on a spawn_blocking thread (B4).
     let writer = {
         let terminals = state.terminals.lock().await;
-        terminals.get_writer(&request.workspace_id, &request.tab_id)
+        terminals.get_writer(&request.workspace_id, &request.tab_id)?
     };
     let writer = writer.ok_or_else(|| CommandError::new("terminal_not_found", &request.tab_id))?;
     let data = request.data;

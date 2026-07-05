@@ -164,9 +164,13 @@ export type EditorState = {
 	expanded: boolean;
 	sizePx: number;
 	openPathsByWorkspace: Record<WorkspaceId, string[]>;
+	// Recency order (most-recently-used last). Decoupled from openPathsByWorkspace
+	// so selecting a tab bumps recency without reordering the visible tab strip.
+	recentPathsByWorkspace: Record<WorkspaceId, string[]>;
 	selectedPathByWorkspace: Record<WorkspaceId, string | null>;
 	dirtyPathsByWorkspace: Record<WorkspaceId, string[]>;
 	changedOnDiskPathsByWorkspace: Record<WorkspaceId, string[]>;
+	lastOpenRejection: { workspaceId: WorkspaceId; path: string; reason: string } | undefined;
 };
 
 export type TerminalTabState = {
@@ -211,9 +215,11 @@ export const initialGuiState: GuiState = {
 		expanded: false,
 		sizePx: 720,
 		openPathsByWorkspace: {},
+		recentPathsByWorkspace: {},
 		selectedPathByWorkspace: {},
 		dirtyPathsByWorkspace: {},
 		changedOnDiskPathsByWorkspace: {},
+		lastOpenRejection: undefined,
 	},
 	terminal: {
 		open: false,

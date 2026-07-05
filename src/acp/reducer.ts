@@ -201,17 +201,18 @@ export function reduceGuiState(state: GuiState = initialGuiState, action: GuiAct
 			const workspace = state.workspaces[action.workspaceId];
 			if (!workspace) return state;
 			const normalized = normalizeUiPath(action.path);
-			const current = state.editor.openPathsByWorkspace[action.workspaceId] ?? [];
-			// Move the selected tab to the end (most-recently-used position).
-			const reordered = current.filter(p => p !== normalized).concat(normalized);
+			const currentRecent = state.editor.recentPathsByWorkspace[action.workspaceId] ?? [];
+			// Bump recency only; openPathsByWorkspace stays stable so the tab strip
+			// does not jump when the user clicks a tab.
+			const bumped = currentRecent.filter(p => p !== normalized).concat(normalized);
 			return {
 				...state,
 				editor: {
 					...state.editor,
 					open: true,
-					openPathsByWorkspace: {
-						...state.editor.openPathsByWorkspace,
-						[action.workspaceId]: reordered,
+					recentPathsByWorkspace: {
+						...state.editor.recentPathsByWorkspace,
+						[action.workspaceId]: bumped,
 					},
 					selectedPathByWorkspace: {
 						...state.editor.selectedPathByWorkspace,
@@ -629,14 +630,20 @@ function reduceEditorTabOpened(state: GuiState, workspaceId: WorkspaceId, path: 
 	const workspace = state.workspaces[workspaceId];
 	if (!workspace) return state;
 	const normalized = normalizeUiPath(path);
-	const current = state.editor.openPathsByWorkspace[workspaceId] ?? [];
-	if (current.includes(normalized)) {
-		// Already open — just select it; do not reorder (MRU is driven by select).
+	const currentOpen = state.editor.openPathsByWorkspace[workspaceId] ?? [];
+	const currentRecent = state.editor.recentPathsByWorkspace[workspaceId] ?? [];
+	if (currentOpen.includes(normalized)) {
+		// Already open — bump recency + select; never reorder the visible strip.
+		const bumpedRecent = currentRecent.filter(p => p !== normalized).concat(normalized);
 		return {
 			...state,
 			editor: {
 				...state.editor,
 				open: true,
+				recentPathsByWorkspace: {
+					...state.editor.recentPathsByWorkspace,
+					[workspaceId]: bumpedRecent,
+				},
 				selectedPathByWorkspace: {
 					...state.editor.selectedPathByWorkspace,
 					[workspaceId]: normalized,
@@ -645,23 +652,50 @@ function reduceEditorTabOpened(state: GuiState, workspaceId: WorkspaceId, path: 
 		};
 	}
 	const MAX_TABS = 20;
-	const openPaths = [...current, normalized];
-	if (openPaths.length > MAX_TABS) {
-		// Evict the least-recently-used CLEAN tab (never the just-opened one, never dirty).
-		const dirty = new Set(state.editor.dirtyPathsByWorkspace[workspaceId] ?? []);
-		const lruIndex = openPaths.findIndex(p => p !== normalized && !dirty.has(p));
-		if (lruIndex >= 0) {
-			openPaths.splice(lruIndex, 1);
+	const dirty = new Set(state.editor.dirtyPathsByWorkspace[workspaceId] ?? []);
+	if (currentOpen.length >= MAX_TABS) {
+		// Cap reached. Evict the least-recently-used CLEAN tab — recentPaths is in
+		// MRU order (least recent first), so walk it for the first clean open path.
+		const victim = currentRecent.find(p => p !== normalized && currentOpen.includes(p) && !dirty.has(p));
+		if (!victim) {
+			// Every tab is dirty — record the rejection so the UI can surface it.
+			return {
+				...state,
+				editor: {
+					...state.editor,
+					lastOpenRejection: {
+						workspaceId,
+						path: normalized,
+						reason: "All open tabs have unsaved changes. Save or close one to open a new file.",
+					},
+				},
+			};
 		}
-		// If every tab is dirty, allow exceeding the cap rather than dropping unsaved work.
+		const nextOpen = currentOpen.filter(p => p !== victim).concat(normalized);
+		const nextRecent = currentRecent.filter(p => p !== victim && p !== normalized).concat(normalized);
+		return {
+			...state,
+			editor: {
+				...state.editor,
+				open: true,
+				openPathsByWorkspace: { ...state.editor.openPathsByWorkspace, [workspaceId]: nextOpen },
+				recentPathsByWorkspace: { ...state.editor.recentPathsByWorkspace, [workspaceId]: nextRecent },
+				selectedPathByWorkspace: { ...state.editor.selectedPathByWorkspace, [workspaceId]: normalized },
+				lastOpenRejection: undefined,
+			},
+		};
 	}
+	const nextOpen = [...currentOpen, normalized];
+	const nextRecent = currentRecent.filter(p => p !== normalized).concat(normalized);
 	return {
 		...state,
 		editor: {
 			...state.editor,
 			open: true,
-			openPathsByWorkspace: { ...state.editor.openPathsByWorkspace, [workspaceId]: openPaths },
+			openPathsByWorkspace: { ...state.editor.openPathsByWorkspace, [workspaceId]: nextOpen },
+			recentPathsByWorkspace: { ...state.editor.recentPathsByWorkspace, [workspaceId]: nextRecent },
 			selectedPathByWorkspace: { ...state.editor.selectedPathByWorkspace, [workspaceId]: normalized },
+			lastOpenRejection: undefined,
 		},
 	};
 }
@@ -678,6 +712,10 @@ function reduceEditorTabClosed(state: GuiState, workspaceId: WorkspaceId, path: 
 		editor: {
 			...state.editor,
 			openPathsByWorkspace: { ...state.editor.openPathsByWorkspace, [workspaceId]: nextOpenPaths },
+			recentPathsByWorkspace: {
+				...state.editor.recentPathsByWorkspace,
+				[workspaceId]: (state.editor.recentPathsByWorkspace[workspaceId] ?? []).filter(p => p !== normalized),
+			},
 			selectedPathByWorkspace: { ...state.editor.selectedPathByWorkspace, [workspaceId]: selectedPath },
 			dirtyPathsByWorkspace: {
 				...state.editor.dirtyPathsByWorkspace,

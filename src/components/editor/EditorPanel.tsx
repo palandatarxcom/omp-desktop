@@ -34,21 +34,38 @@ export function EditorPanel() {
 			});
 			try {
 				const result = await ipc.readWorkspaceFile({ workspaceId, path });
-				runtime.setBuffer(workspaceId, path, {
-					content: result.content,
-					savedContent: result.content,
-					revision: result.revision,
-					loading: false,
-					saving: false,
-				});
+				// Re-read the buffer: the user may have typed during the async read.
+				// Only overwrite if it is still in the untouched loading state.
+				const latest = runtime.getBuffer(workspaceId, path);
+				if (latest?.loading && latest.content === "") {
+					runtime.setBuffer(workspaceId, path, {
+						content: result.content,
+						savedContent: result.content,
+						revision: result.revision,
+						loading: false,
+						saving: false,
+					});
+				} else if (latest) {
+					// User typed during load — preserve their content and store the disk
+					// version as savedContent/revision so the buffer is correctly marked dirty.
+					// `changed: false` because the disk version is now known (not stale); the
+					// conflict banner tells the user their buffer diverges from disk.
+					runtime.setBuffer(workspaceId, path, {
+						...latest,
+						savedContent: result.content,
+						revision: result.revision,
+						loading: false,
+						conflict: "File loaded from disk while you were editing; your input is preserved.",
+					});
+					dispatch({ type: "editor_file_changed_on_disk", workspaceId, path, changed: false });
+				}
 				setLoadError(null);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : "Failed to load file";
 				setLoadError(message);
-				runtime.removeBuffer(workspaceId, path);
 			}
 		},
-		[workspaceId, workspace, ipc, runtime],
+		[workspaceId, workspace, ipc, runtime, dispatch],
 	);
 
 	useEffect(() => {
@@ -156,12 +173,16 @@ export function EditorPanel() {
 						const isActive = path === selectedPath;
 						return (
 							<div key={path} className="editor-view" style={{ display: isActive ? undefined : "none" }}>
-								<CodeMirrorEditor
-									path={path}
-									content={buf.content}
-									onChange={handleChangeForPath(path)}
-									onSave={() => void handleSaveForPath(path)()}
-								/>
+								{buf.loading ? (
+									<div className="editor-placeholder">Loading {path}…</div>
+								) : (
+									<CodeMirrorEditor
+										path={path}
+										content={buf.content}
+										onChange={handleChangeForPath(path)}
+										onSave={() => void handleSaveForPath(path)()}
+									/>
+								)}
 							</div>
 						);
 					})}

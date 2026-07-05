@@ -23,12 +23,19 @@ pub struct TerminalDescriptor {
     pub pid: u32,
 }
 
+/// Combined child handle and exit flag.
+/// Both watcher and reap lock this SAME mutex, making try_wait/wait/exit-claim atomic.
+pub struct ChildState {
+    pub child: Box<dyn portable_pty::Child + Send>,
+    pub exit_handled: bool,
+}
+
 pub struct TerminalSession {
     pub workspace_id: String,
     pub tab_id: String,
     pub master: Arc<StdMutex<Box<dyn MasterPty + Send>>>,
     pub writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    pub child: Arc<StdMutex<Box<dyn portable_pty::Child + Send>>>,
+    pub child_state: Arc<StdMutex<ChildState>>,
     pub pid: u32,
     pub cols: u16,
     pub rows: u16,
@@ -109,27 +116,14 @@ fn build_env(command: &mut CommandBuilder) {
     command.env_remove("BASH_XTRACEFD");
 }
 
-/// Place the child in its own process group so the entire group (child +
-/// descendants) can be killed together on cleanup (B2).
-#[cfg(unix)]
-fn set_child_process_group(pid: u32) {
-    if pid == 0 {
-        return;
-    }
-    // Safety: setpgid is a well-defined POSIX syscall. The pid was obtained
-    // from Child::process_id(). Best-effort: the child may have already
-    // exec'd (EACCES) — ignore errors.
-    unsafe {
-        let _ = libc::setpgid(pid as i32, pid as i32);
-    }
-}
-
-#[cfg(not(unix))]
-fn set_child_process_group(_pid: u32) {}
-
-/// Send SIGKILL to the child's entire process group (B2).
-/// The child must have been placed in its own process group via
-/// `set_child_process_group` at spawn time.
+/// Send SIGKILL to the child's process group on Unix.
+///
+/// portable-pty calls `libc::setsid()` in the child's pre_exec hook
+/// (portable-pty-0.8.1/src/unix.rs:220) before exec'ing the shell.
+/// This makes the child a session leader and process group leader.
+/// All descendants spawned by the shell (unless they call setsid/setpgid
+/// themselves) are in the same process group. `killpg` sends SIGKILL
+/// to the entire group.
 #[cfg(unix)]
 fn kill_process_group(pid: u32) {
     if pid == 0 {
@@ -159,11 +153,16 @@ impl TerminalRegistry {
         rows: u16,
     ) -> CommandResult<(PathBuf, PathBuf)> {
         validate_size(cols, rows)?;
-        let workspace_tabs = self.map.entry(workspace_id.to_string()).or_default();
-        if workspace_tabs.contains_key(tab_id) {
+        // Read-only checks — do NOT create empty workspace entries.
+        let tab_count = self.map.get(workspace_id).map_or(0, |tabs| tabs.len());
+        if self
+            .map
+            .get(workspace_id)
+            .is_some_and(|tabs| tabs.contains_key(tab_id))
+        {
             return Err(CommandError::new("terminal_tab_exists", tab_id));
         }
-        if workspace_tabs.len() >= MAX_TERMINAL_TABS_PER_WORKSPACE {
+        if tab_count >= MAX_TERMINAL_TABS_PER_WORKSPACE {
             return Err(CommandError::new(
                 "terminal_tab_limit",
                 "too many terminal tabs",
@@ -181,16 +180,14 @@ impl TerminalRegistry {
     /// the registry lock (spec §5.3). This method only stores the result.
     ///
     /// If a session with the same tabId already exists at insert time (a TOCTOU
-    /// race between two concurrent `terminal_create` calls), the newly-spawned
-    /// session is reaped to avoid leaking a PTY, and an error is returned (B3).
-    pub fn insert(&mut self, session: TerminalSession) -> CommandResult<()> {
+    /// race between two concurrent `terminal_create` calls), the duplicate is
+    /// returned to the caller so it can be reaped OUTSIDE the lock (B2).
+    pub fn insert(&mut self, session: TerminalSession) -> Result<(), (String, TerminalSession)> {
         let workspace_id = session.workspace_id.clone();
         let tab_id = session.tab_id.clone();
         let workspace_tabs = self.map.entry(workspace_id).or_default();
         if workspace_tabs.contains_key(&tab_id) {
-            // Duplicate: reap the newly-spawned session to avoid leaking a PTY.
-            reap_terminal_session(session, None);
-            return Err(CommandError::new("terminal_tab_exists", tab_id));
+            return Err((tab_id, session));
         }
         workspace_tabs.insert(tab_id, session);
         Ok(())
@@ -225,9 +222,6 @@ impl TerminalRegistry {
             .spawn_command(command)
             .map_err(|error| CommandError::new("terminal_spawn_failed", error.to_string()))?;
         let pid = child.process_id().unwrap_or(0);
-        // Place the child in its own process group so the whole group can be
-        // killed on cleanup (B2).
-        set_child_process_group(pid);
         let writer = pair
             .master
             .take_writer()
@@ -237,6 +231,10 @@ impl TerminalRegistry {
             .try_clone_reader()
             .map_err(|error| CommandError::new("terminal_reader_failed", error.to_string()))?;
         let master = Arc::new(StdMutex::new(pair.master));
+        let child_state: Arc<StdMutex<ChildState>> = Arc::new(StdMutex::new(ChildState {
+            child,
+            exit_handled: false,
+        }));
         let reader_app = app.clone();
         let reader_workspace_id = workspace_id.clone();
         let reader_tab_id = tab_id.clone();
@@ -260,30 +258,63 @@ impl TerminalRegistry {
                     Err(_) => break,
                 }
             }
-            // EOF: the child process has exited. Emit a provisional
-            // terminal_exit with a null code. If the tab is explicitly
-            // closed via reap_terminal_session, a second terminal_exit with
-            // the real exit code is emitted (last-writer-wins in the reducer).
-            let _ = reader_app.emit(
-                "omp://backend-event",
-                serde_json::json!({
-                    "type": "terminal_exit",
-                    "workspaceId": reader_workspace_id,
-                    "tabId": reader_tab_id,
-                    "code": null,
-                }),
-            );
+            // The reader thread emits terminal_output only. terminal_exit is
+            // owned solely by the child watcher thread below (B3+R5), which
+            // reports the real exit code.
         });
         let session = TerminalSession {
             workspace_id: workspace_id.clone(),
             tab_id: tab_id.clone(),
             master,
             writer: Arc::new(Mutex::new(writer)),
-            child: Arc::new(StdMutex::new(child)),
+            child_state: Arc::clone(&child_state),
             pid,
             cols,
             rows,
         };
+        // Child watcher thread: polls try_wait() to capture the natural exit
+        // code and emit exactly one terminal_exit. try_wait() and the
+        // exit_handled claim are performed under the SAME child_state lock,
+        // so reap_terminal_session cannot race a double emit/wait (B1).
+        let watcher_state = Arc::clone(&child_state);
+        let watcher_app = app.clone();
+        let watcher_workspace_id = workspace_id.clone();
+        let watcher_tab_id = tab_id.clone();
+        std::thread::spawn(move || {
+            loop {
+                // Lock child_state, try_wait, and claim exit atomically.
+                let exit_code = {
+                    let mut state = watcher_state.lock();
+                    if state.exit_handled {
+                        return; // reap already handled
+                    }
+                    match state.child.try_wait() {
+                        Ok(Some(status)) => {
+                            state.exit_handled = true;
+                            Some(status.exit_code() as i32)
+                        }
+                        Ok(None) => None,
+                        Err(_) => {
+                            state.exit_handled = true;
+                            None
+                        }
+                    }
+                };
+                if let Some(code) = exit_code {
+                    let _ = watcher_app.emit(
+                        "omp://backend-event",
+                        serde_json::json!({
+                            "type": "terminal_exit",
+                            "workspaceId": watcher_workspace_id,
+                            "tabId": watcher_tab_id,
+                            "code": code,
+                        }),
+                    );
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
         Ok((
             session,
             TerminalDescriptor {
@@ -295,15 +326,24 @@ impl TerminalRegistry {
 
     /// Clone the writer Arc out under a short lock so the caller can drop the
     /// registry lock and perform the blocking write off the async runtime (B4).
+    /// Returns an error if the session is missing (`terminal_not_found`) or
+    /// already exited (`terminal_exited`, B2).
     pub fn get_writer(
         &self,
         workspace_id: &str,
         tab_id: &str,
-    ) -> Option<Arc<Mutex<Box<dyn Write + Send>>>> {
-        self.map
+    ) -> Result<Option<Arc<Mutex<Box<dyn Write + Send>>>>, CommandError> {
+        let session = self
+            .map
             .get(workspace_id)
             .and_then(|tabs| tabs.get(tab_id))
-            .map(|session| session.writer.clone())
+            .ok_or_else(|| CommandError::new("terminal_not_found", tab_id))?;
+        let state = session.child_state.lock();
+        if state.exit_handled {
+            return Err(CommandError::new("terminal_exited", tab_id));
+        }
+        drop(state);
+        Ok(Some(session.writer.clone()))
     }
 
     pub fn resize(
@@ -319,8 +359,6 @@ impl TerminalRegistry {
             .get_mut(workspace_id)
             .and_then(|tabs| tabs.get_mut(tab_id))
             .ok_or_else(|| CommandError::new("terminal_not_found", tab_id))?;
-        session.cols = cols;
-        session.rows = rows;
         {
             let master = session.master.lock();
             master
@@ -332,6 +370,8 @@ impl TerminalRegistry {
                 })
                 .map_err(|error| CommandError::new("terminal_resize_failed", error.to_string()))?;
         }
+        session.cols = cols;
+        session.rows = rows;
         Ok(())
     }
 
@@ -369,6 +409,7 @@ impl TerminalRegistry {
     /// Convenience wrapper: remove + reap in one call.
     /// Tests and non-latency-sensitive callers may use this.
     /// Commands and the Exit hook should use the split pattern instead.
+    #[cfg(test)]
     pub fn close(&mut self, workspace_id: &str, tab_id: &str) -> CommandResult<()> {
         if let Some(session) = self.remove_session(workspace_id, tab_id) {
             reap_terminal_session(session, None);
@@ -377,6 +418,7 @@ impl TerminalRegistry {
     }
 
     /// Convenience wrapper: remove all + reap all in one call.
+    #[cfg(test)]
     pub fn close_workspace(&mut self, workspace_id: &str) -> CommandResult<()> {
         for session in self.remove_workspace_sessions(workspace_id) {
             reap_terminal_session(session, None);
@@ -390,6 +432,7 @@ impl TerminalRegistry {
     }
 
     /// Convenience wrapper: drain all + reap all in one call.
+    #[cfg(test)]
     pub fn close_all(&mut self) {
         for session in self.drain_all() {
             reap_terminal_session(session, None);
@@ -401,20 +444,27 @@ impl TerminalRegistry {
 /// Must be called OUTSIDE the TerminalRegistry lock to avoid
 /// blocking the async runtime during child.wait().
 ///
-/// If `app` is provided, emits a `terminal_exit` event with the real exit code
-/// obtained from `wait()` (R6). The reader thread's EOF emission (code: null)
-/// is a provisional signal; this call provides the authoritative code.
+/// Atomically claims the session's `exit_handled` flag under the SAME
+/// child_state lock used by the watcher thread. If the watcher already set
+/// it (natural exit), this is a no-op: the watcher has already reaped and
+/// emitted terminal_exit, so we must not kill/wait/emit again (B1).
+/// Otherwise, this path owns the kill+wait+emit for the explicit close.
+/// At most one terminal_exit is emitted per session.
 pub fn reap_terminal_session(session: TerminalSession, app: Option<&AppHandle>) {
     let pid = session.pid;
     let workspace_id = session.workspace_id.clone();
     let tab_id = session.tab_id.clone();
-    // Kill the entire process group first so shell-spawned descendants die too (B2).
-    kill_process_group(pid);
-    let mut guard = session.child.lock();
-    // Fallback: ensure the direct child is signaled even if setpgid failed.
-    let _ = guard.kill();
-    let code = guard.wait().ok().map(|s| s.exit_code() as i32);
-    drop(guard);
+    let code = {
+        let mut state = session.child_state.lock();
+        if state.exit_handled {
+            return; // watcher already reaped and emitted
+        }
+        state.exit_handled = true;
+        // Kill the entire process group first (setsid made child a group leader).
+        kill_process_group(pid);
+        let _ = state.child.kill();
+        state.child.wait().ok().map(|s| s.exit_code() as i32)
+    };
     if let Some(app) = app {
         let _ = app.emit(
             "omp://backend-event",
@@ -431,6 +481,16 @@ pub fn reap_terminal_session(session: TerminalSession, app: Option<&AppHandle>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Insert a session, panicking on duplicate. The new `insert()` returns
+    /// the duplicate session (no Debug impl), so tests use this helper
+    /// instead of `.expect()`.
+    #[cfg(unix)]
+    fn expect_insert(registry: &mut TerminalRegistry, session: TerminalSession) {
+        match registry.insert(session) {
+            Ok(()) => {}
+            Err((tab_id, _session)) => panic!("duplicate insert for tab {tab_id}"),
+        }
+    }
 
     #[test]
     fn validate_size_rejects_pathological_dimensions() {
@@ -485,7 +545,6 @@ mod tests {
         build_env(&mut command);
         let child = pair.slave.spawn_command(command).expect("spawn");
         let pid = child.process_id().unwrap_or(0);
-        set_child_process_group(pid);
         let writer = pair.master.take_writer().expect("take_writer");
         let reader = pair.master.try_clone_reader().expect("try_clone_reader");
         let session = TerminalSession {
@@ -493,12 +552,34 @@ mod tests {
             tab_id: tab_id.to_string(),
             master: Arc::new(StdMutex::new(pair.master)),
             writer: Arc::new(Mutex::new(writer)),
-            child: Arc::new(StdMutex::new(child)),
+            child_state: Arc::new(StdMutex::new(ChildState {
+                child,
+                exit_handled: false,
+            })),
             pid,
             cols: 80,
             rows: 24,
         };
         (session, reader)
+    }
+
+    /// Spawn a PTY child, then poll until the child exits naturally and set
+    /// `exit_handled = true`. Mirrors what the watcher thread does in
+    /// `spawn_pty`, but synchronous — used by tests that need to exercise the
+    /// post-exit state without an AppHandle-driven watcher (R1).
+    #[cfg(unix)]
+    fn spawn_and_wait_for_exit(workspace_id: &str, tab_id: &str, argv: &[&str]) -> TerminalSession {
+        let (session, _reader) = spawn_test_session(workspace_id, tab_id, argv);
+        loop {
+            let mut state = session.child_state.lock();
+            if state.child.try_wait().ok().flatten().is_some() {
+                state.exit_handled = true;
+                break;
+            }
+            drop(state);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        session
     }
 
     /// Read from a PTY reader until `needle` is found or the deadline elapses.
@@ -592,7 +673,7 @@ mod tests {
             spawn_test_session("w1", "spawn", &["/bin/sh", "-c", "echo hello && exit"]);
         let output = read_until_contains(reader, "hello", 2000);
         // Child already exited (echo hello && exit). Reap to avoid zombie.
-        let _ = session.child.lock().wait();
+        let _ = session.child_state.lock().child.wait();
         assert!(
             output.contains("hello"),
             "expected output to contain 'hello', got: {output}"
@@ -604,8 +685,11 @@ mod tests {
     async fn input_roundtrip() {
         let (session, reader) = spawn_test_session("w2", "input", &["/bin/cat"]);
         let mut registry = TerminalRegistry::default();
-        registry.insert(session).expect("insert");
-        let writer = registry.get_writer("w2", "input").expect("writer");
+        expect_insert(&mut registry, session);
+        let writer = registry
+            .get_writer("w2", "input")
+            .expect("writer")
+            .expect("writer");
         writer
             .lock()
             .await
@@ -625,7 +709,7 @@ mod tests {
     fn resize_updates_pty_size() {
         let (session, _reader) = spawn_test_session("w3", "resize", &["/bin/cat"]);
         let mut registry = TerminalRegistry::default();
-        registry.insert(session).expect("insert");
+        expect_insert(&mut registry, session);
         registry.resize("w3", "resize", 120, 40).expect("resize");
         let size = {
             let session = registry
@@ -643,7 +727,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn resize_propagates_error() {
+    fn resize_missing_session_returns_terminal_not_found() {
         // Resizing an absent session returns terminal_not_found before
         // master.resize() is ever called. To exercise the resize error-
         // propagation path, we test that resize on a missing session errors.
@@ -660,11 +744,29 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn natural_exit_blocks_writer() {
+        // R1: a session whose child has exited naturally must report
+        // `terminal_exited` from get_writer so subsequent input is rejected (B2).
+        let mut registry = TerminalRegistry::default();
+        let session = spawn_and_wait_for_exit("w_exit", "t1", &["/bin/sh", "-c", "exit 42"]);
+        expect_insert(&mut registry, session);
+        match registry.get_writer("w_exit", "t1") {
+            Err(err) => assert_eq!(
+                err.code, "terminal_exited",
+                "expected terminal_exited, got {}",
+                err.code
+            ),
+            Ok(_) => panic!("expected get_writer to error after exit"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn close_terminates_child() {
         let (session, _reader) = spawn_test_session("w4", "close", &["/bin/sleep", "60"]);
-        let pid = session.child.lock().process_id().expect("pid");
+        let pid = session.child_state.lock().child.process_id().expect("pid");
         let mut registry = TerminalRegistry::default();
-        registry.insert(session).expect("insert");
+        expect_insert(&mut registry, session);
         registry.close("w4", "close").expect("close");
         // close() calls killpg() + kill() + wait(), so the child is dead and
         // reaped. Verify via OS-level kill(pid, 0).
@@ -692,9 +794,14 @@ mod tests {
                 "sleep 300 & d=$!; echo \"DESC:$d\"; echo ready; wait",
             ],
         );
-        let shell_pid = session.child.lock().process_id().expect("shell pid");
+        let shell_pid = session
+            .child_state
+            .lock()
+            .child
+            .process_id()
+            .expect("shell pid");
         let mut registry = TerminalRegistry::default();
-        registry.insert(session).expect("insert");
+        expect_insert(&mut registry, session);
         // Read until "ready" — by that point "DESC:<pid>" has already been
         // printed (shell runs the echoes in order).
         let output = read_until_contains(reader, "ready", 3000);
@@ -728,18 +835,20 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn insert_rejects_duplicate_and_reaps() {
-        // B3: inserting a session whose tabId already exists should fail
-        // AND reap the newly-spawned session to avoid a PTY leak.
+    fn insert_rejects_duplicate_and_returns_session() {
+        // B2: inserting a session whose tabId already exists should return
+        // Err((tab_id, session)) so the caller reaps it OUTSIDE the lock.
         let (s1, _r1) = spawn_test_session("w_dup", "t1", &["/bin/sleep", "60"]);
-        let pid1 = s1.child.lock().process_id().expect("pid1");
+        let pid1 = s1.child_state.lock().child.process_id().expect("pid1");
         let mut registry = TerminalRegistry::default();
-        registry.insert(s1).expect("first insert");
+        expect_insert(&mut registry, s1);
         let (s2, _r2) = spawn_test_session("w_dup", "t1", &["/bin/sleep", "60"]);
-        let pid2 = s2.child.lock().process_id().expect("pid2");
+        let pid2 = s2.child_state.lock().child.process_id().expect("pid2");
         let result = registry.insert(s2);
-        assert!(result.is_err(), "duplicate insert should error");
-        // The duplicate session must have been reaped (process killed).
+        let (tab_id, duplicate) = result.expect_err("duplicate insert should Err");
+        assert_eq!(tab_id, "t1");
+        // Caller is responsible for reaping the returned duplicate session.
+        reap_terminal_session(duplicate, None);
         assert!(
             wait_until_dead(pid2, 5000),
             "duplicate session pid {pid2} should be reaped"
@@ -760,8 +869,8 @@ mod tests {
         let (s1, _r1) = spawn_test_session("w5", "t1", &["/bin/sh", "-c", "exit 0"]);
         let (s2, _r2) = spawn_test_session("w5", "t2", &["/bin/sh", "-c", "exit 0"]);
         let mut registry = TerminalRegistry::default();
-        registry.insert(s1).expect("insert");
-        registry.insert(s2).expect("insert");
+        expect_insert(&mut registry, s1);
+        expect_insert(&mut registry, s2);
         registry
             .close_workspace("w5")
             .expect("first close_workspace");
@@ -779,11 +888,11 @@ mod tests {
     fn close_workspace_terminates_running_children() {
         let (s1, _r1) = spawn_test_session("w6", "t1", &["/bin/sleep", "60"]);
         let (s2, _r2) = spawn_test_session("w6", "t2", &["/bin/sleep", "60"]);
-        let pid1 = s1.child.lock().process_id().expect("pid1");
-        let pid2 = s2.child.lock().process_id().expect("pid2");
+        let pid1 = s1.child_state.lock().child.process_id().expect("pid1");
+        let pid2 = s2.child_state.lock().child.process_id().expect("pid2");
         let mut registry = TerminalRegistry::default();
-        registry.insert(s1).expect("insert");
-        registry.insert(s2).expect("insert");
+        expect_insert(&mut registry, s1);
+        expect_insert(&mut registry, s2);
         registry.close_workspace("w6").expect("close_workspace");
         assert!(
             !process_exists(pid1),
@@ -804,11 +913,11 @@ mod tests {
         // workspaces, not just one.
         let (s1, _r1) = spawn_test_session("w7", "t1", &["/bin/sleep", "60"]);
         let (s2, _r2) = spawn_test_session("w8", "t1", &["/bin/sleep", "60"]);
-        let pid1 = s1.child.lock().process_id().expect("pid1");
-        let pid2 = s2.child.lock().process_id().expect("pid2");
+        let pid1 = s1.child_state.lock().child.process_id().expect("pid1");
+        let pid2 = s2.child_state.lock().child.process_id().expect("pid2");
         let mut registry = TerminalRegistry::default();
-        registry.insert(s1).expect("insert");
-        registry.insert(s2).expect("insert");
+        expect_insert(&mut registry, s1);
+        expect_insert(&mut registry, s2);
         registry.close_all();
         assert!(
             !process_exists(pid1),
