@@ -252,12 +252,13 @@ fn spawn_exit_waiter(app: AppHandle, workspace_id: String, transport: Arc<AcpTra
             };
             if let Some(status) = status {
                 let code = status.code();
+                let signal = signal_name(&status);
                 let _ = app.emit(
                     "omp://backend-event",
                     BackendEvent::ProcessExit {
                         workspace_id,
                         code,
-                        signal: None,
+                        signal,
                     },
                 );
                 return;
@@ -267,10 +268,65 @@ fn spawn_exit_waiter(app: AppHandle, workspace_id: String, transport: Arc<AcpTra
     });
 }
 
+/// Converts an exit status into a human-readable signal name when the process
+/// was terminated by a signal. Returns `None` for normal exits (code-based).
+#[cfg(unix)]
+fn signal_name(status: &std::process::ExitStatus) -> Option<String> {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().map(|s| match s {
+        libc::SIGKILL => "SIGKILL".to_string(),
+        libc::SIGTERM => "SIGTERM".to_string(),
+        libc::SIGHUP => "SIGHUP".to_string(),
+        libc::SIGINT => "SIGINT".to_string(),
+        libc::SIGQUIT => "SIGQUIT".to_string(),
+        libc::SIGSEGV => "SIGSEGV".to_string(),
+        libc::SIGABRT => "SIGABRT".to_string(),
+        _ => format!("signal {}", s),
+    })
+}
+
+#[cfg(not(unix))]
+fn signal_name(_status: &std::process::ExitStatus) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LineOutcome, classify_line, parse_frame_line};
+    use super::{LineOutcome, classify_line, parse_frame_line, signal_name};
     use crate::acp::{JsonRpcFrame, JsonRpcId};
+
+    #[cfg(unix)]
+    #[test]
+    fn signal_name_reports_sigkill() {
+        // Spawn a child that we kill with SIGKILL. On Unix the exit status
+        // should report signal SIGKILL, which our helper surfaces as a name.
+        use std::process::Command;
+        let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        // Killing with SIGKILL guarantees the exit status carries SIGKILL.
+        let pid = child.id() as i32;
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+        let status = child.wait().unwrap();
+        assert!(
+            status.code().is_none(),
+            "killed child should not have a code"
+        );
+        let signal = signal_name(&status);
+        assert_eq!(signal.as_deref(), Some("SIGKILL"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signal_name_returns_none_for_normal_exit() {
+        use std::process::Command;
+        let status = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(0));
+        assert!(signal_name(&status).is_none());
+    }
 
     #[test]
     fn parses_response_frame() {

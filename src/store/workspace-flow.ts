@@ -13,11 +13,17 @@ import type { SessionId, WorkspaceId } from "../acp/types";
 import type { DesktopIpc } from "../tauri/ipc";
 
 export function createWorkspaceId(cwd: string): WorkspaceId {
-	// Lowercase for case-insensitive filesystem deduplication: on macOS and
-	// Windows, ~/Foo and ~/foo are the same directory and must map to one
-	// workspace. The original (display) cwd is preserved separately in
-	// WorkspaceState.cwd, so this canonicalization only affects the ID.
-	return `workspace:${cwd.toLowerCase()}`;
+	// Canonicalize the cwd before lowercasing:
+	//   1. Strip trailing slashes so ~/Foo/ and ~/Foo map to one workspace.
+	//   2. NFC-normalize Unicode so canonically-equivalent strings (e.g.
+	//      "café" U+00E9 and "café" U+0065 U+0301) collapse together.
+	//   3. Lowercase for case-insensitive filesystem deduplication: on macOS
+	//      and Windows, ~/Foo and ~/foo are the same directory and must map to
+	//      one workspace.
+	// The original (display) cwd is preserved separately in WorkspaceState.cwd,
+	// so this canonicalization only affects the ID.
+	const normalized = cwd.replace(/\/+$/, "").normalize("NFC").toLowerCase();
+	return `workspace:${normalized}`;
 }
 
 /**

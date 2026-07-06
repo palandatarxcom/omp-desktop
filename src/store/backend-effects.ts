@@ -64,10 +64,12 @@ export function useBackendEvents() {
 					// and must NOT mark the workspace as crashed. code === null (unknown) is
 					// conservatively treated as abnormal.
 					if (event.code !== 0) {
+						const parts = [`code ${event.code ?? "unknown"}`];
+						if (event.signal) parts.push(`signal: ${event.signal}`);
 						dispatch({
 							type: "workspace_crashed",
 							workspaceId: event.workspaceId,
-							message: `Process exited with code ${event.code ?? "unknown"}${event.signal ? ` (signal: ${event.signal})` : ""}`,
+							message: `Process exited (${parts.join(", ")})`,
 						});
 					}
 				}

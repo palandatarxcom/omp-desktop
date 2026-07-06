@@ -40,7 +40,8 @@ export function PermissionDialog() {
 			await ipc.acpRespond(current.workspaceId, current.frameId, response);
 			dispatch({ type: "permission_answered", requestId: current.id });
 		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "Permission response failed");
+			const msg = caught instanceof Error ? caught.message : "Permission response failed";
+			setError(`${msg}. The agent may be unresponsive — try again or check the workspace status.`);
 		} finally {
 			setSubmitting(false);
 		}

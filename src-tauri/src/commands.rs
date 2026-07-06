@@ -501,12 +501,7 @@ pub async fn terminal_input(
     state: State<'_, AppState>,
     request: TerminalInputRequest,
 ) -> CommandResult<()> {
-    if request.data.len() > crate::terminal::MAX_TERMINAL_INPUT_BYTES {
-        return Err(CommandError::new(
-            "terminal_input_too_large",
-            "terminal input payload is too large",
-        ));
-    }
+    crate::terminal::validate_terminal_input_size(&request.data)?;
     // Clone the writer Arc out under a short registry lock, then drop the lock
     // and perform the blocking write on a spawn_blocking thread (B4).
     let writer = {

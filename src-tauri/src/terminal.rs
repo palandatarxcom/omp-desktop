@@ -478,9 +478,44 @@ pub fn reap_terminal_session(session: TerminalSession, app: Option<&AppHandle>) 
     }
 }
 
+/// Enforce the per-write size cap on terminal input payloads (W4).
+///
+/// Extracted from the `terminal_input` command so the check is unit-testable
+/// without a Tauri `State` harness.
+pub fn validate_terminal_input_size(data: &str) -> CommandResult<()> {
+    if data.len() > MAX_TERMINAL_INPUT_BYTES {
+        return Err(CommandError::new(
+            "terminal_input_too_large",
+            "terminal input payload is too large",
+        ));
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn max_terminal_input_bytes_is_64kib() {
+        assert_eq!(MAX_TERMINAL_INPUT_BYTES, 64 * 1024);
+    }
+
+    #[test]
+    fn validate_terminal_input_size_accepts_within_cap() {
+        let data = "a".repeat(MAX_TERMINAL_INPUT_BYTES);
+        assert!(validate_terminal_input_size(&data).is_ok());
+    }
+
+    #[test]
+    fn validate_terminal_input_size_rejects_over_cap() {
+        let data = "a".repeat(MAX_TERMINAL_INPUT_BYTES + 1);
+        let err = validate_terminal_input_size(&data).unwrap_err();
+        assert_eq!(err.code, "terminal_input_too_large");
+    }
+
+    #[test]
+    fn validate_terminal_input_size_accepts_empty() {
+        assert!(validate_terminal_input_size("").is_ok());
+    }
     /// Insert a session, panicking on duplicate. The new `insert()` returns
     /// the duplicate session (no Debug impl), so tests use this helper
     /// instead of `.expect()`.
