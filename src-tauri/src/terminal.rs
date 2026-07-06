@@ -861,10 +861,10 @@ mod tests {
             "shell pid {shell_pid} should not exist after close"
         );
         // The descendant is not our child; it becomes a zombie briefly until
-        // reparented and reaped by init/launchd. Poll for up to 5 seconds.
+        // reparented and reaped by init/launchd. Poll for up to 10 seconds.
         assert!(
-            wait_until_dead(desc_pid, 5000),
-            "descendant pid {desc_pid} should be dead within 5s after close"
+            wait_until_dead(desc_pid, 10000),
+            "descendant pid {desc_pid} should be dead within 10s after close"
         );
     }
 

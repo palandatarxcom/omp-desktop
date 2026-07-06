@@ -73,6 +73,9 @@ export function useBackendEvents() {
 						});
 					}
 				}
+				if (event.type === "process_stderr") {
+					dispatch({ type: "process_stderr_line", workspaceId: event.workspaceId, line: event.line });
+				}
 			});
 			if (disposed) {
 				cleanup();

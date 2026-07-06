@@ -46,6 +46,7 @@ export type GuiAction =
 	| { type: "child_restarted"; workspaceId: WorkspaceId }
 	| { type: "session_selected"; workspaceId: WorkspaceId; sessionId: SessionId }
 	| { type: "workspace_crashed"; workspaceId: WorkspaceId; message?: string }
+	| { type: "process_stderr_line"; workspaceId: WorkspaceId; line: string }
 	| { type: "toggle_left_sidebar" }
 	| { type: "toggle_right_sidebar" }
 	| { type: "files_tree_toggle_expanded"; workspaceId: WorkspaceId; path: string }
@@ -178,6 +179,10 @@ export function reduceGuiState(state: GuiState = initialGuiState, action: GuiAct
 				}),
 				action.workspaceId,
 			);
+		case "process_stderr_line": {
+			const lines = [...state.processStderrLines, action.line].slice(-100);
+			return { ...state, processStderrLines: lines };
+		}
 		case "toggle_left_sidebar":
 			return { ...state, leftSidebarOpen: !state.leftSidebarOpen };
 		case "toggle_right_sidebar":

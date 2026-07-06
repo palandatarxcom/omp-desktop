@@ -200,6 +200,7 @@ export type GuiState = {
 	terminal: TerminalState;
 	availableSessions: Record<WorkspaceId, SessionListItem[]>;
 	ompDetected: { path: string; version: string } | undefined;
+	processStderrLines: string[];
 };
 
 export const initialGuiState: GuiState = {
@@ -230,4 +231,5 @@ export const initialGuiState: GuiState = {
 	},
 	availableSessions: {},
 	ompDetected: undefined,
+	processStderrLines: [],
 };

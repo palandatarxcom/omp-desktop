@@ -24,10 +24,10 @@ export function Composer() {
 	async function submit() {
 		const prompt = text.trim();
 		if (!workspace || !sessionId || !prompt || isBusy || submitting) return;
-		setText("");
 		setSubmitting(true);
 		try {
 			const response = await sendPrompt(ipc, workspace.id, sessionId, prompt);
+			setText("");
 			dispatch({
 				type: "prompt_completed",
 				sessionId,
