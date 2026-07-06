@@ -162,3 +162,55 @@ describe("process_exit code=0 (clean exit)", () => {
 		expect(crashed.workspaces.w1.backendStatus).toBe("crashed");
 	});
 });
+
+describe("process_exit signal propagation", () => {
+	let container: HTMLDivElement | undefined;
+	afterEach(() => container?.remove());
+
+	test("signal: SIGKILL appears in the crash message", async () => {
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		let latestState: GuiState | undefined;
+		const ipc = makeIpc([
+			{ type: "process_exit", workspaceId: "w1", code: null, signal: "SIGKILL" },
+		]);
+
+		await act(async () => {
+			createRoot(container!).render(
+				<GuiStoreProvider ipc={ipc}>
+					<CrashHarness seedWorkspace="w1" onState={state => (latestState = state)} />
+				</GuiStoreProvider>,
+			);
+			await Promise.resolve();
+		});
+
+		// code === null is abnormal → crash dispatched; signal name must be in the message.
+		expect(latestState!.workspaces.w1.backendStatus).toBe("crashed");
+		const message = latestState!.workspaces.w1.childMessage ?? "";
+		expect(message).toContain("SIGKILL");
+		expect(message).toContain("signal: SIGKILL");
+	});
+
+	test("code path without signal still crashes", async () => {
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		let latestState: GuiState | undefined;
+		const ipc = makeIpc([
+			{ type: "process_exit", workspaceId: "w1", code: 137, signal: null },
+		]);
+
+		await act(async () => {
+			createRoot(container!).render(
+				<GuiStoreProvider ipc={ipc}>
+					<CrashHarness seedWorkspace="w1" onState={state => (latestState = state)} />
+				</GuiStoreProvider>,
+			);
+			await Promise.resolve();
+		});
+
+		expect(latestState!.workspaces.w1.backendStatus).toBe("crashed");
+		const message = latestState!.workspaces.w1.childMessage ?? "";
+		expect(message).toContain("code 137");
+		expect(message).not.toContain("signal");
+	});
+});

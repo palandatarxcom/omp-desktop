@@ -1,3 +1,8 @@
+// Mark the test environment as React Act so @testing-library/react's act()
+// warnings (and the resulting noise from async dispatches during tests) are
+// silenced. Must run before any React/testing-library code loads.
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!DOCTYPE html><html><body></body></html>", {

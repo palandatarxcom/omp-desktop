@@ -61,5 +61,19 @@ describe("createWorkspaceId case-insensitive dedup (R7)", () => {
 	test("genuinely different cwds still produce distinct workspace ids", () => {
 		expect(createWorkspaceId("~/Foo")).not.toBe(createWorkspaceId("~/Bar"));
 		expect(createWorkspaceId("~/Foo")).not.toBe(createWorkspaceId("~/Foo/sub"));
+});
+});
+
+describe("createWorkspaceId canonicalization (W12)", () => {
+	test("strips trailing slashes so ~/Foo/ and ~/foo map to one workspace id", () => {
+		expect(createWorkspaceId("~/Foo/")).toBe(createWorkspaceId("~/foo"));
+		expect(createWorkspaceId("~/Foo/")).toBe("workspace:~/foo");
+	});
+
+	test("NFC-normalizes Unicode so equivalent code-point sequences collapse", () => {
+		// U+00E9 (single code point) and U+0065 U+0301 (decomposed) are
+		// canonically equivalent under NFC.
+		expect(createWorkspaceId("caf\u00E9")).toBe(createWorkspaceId("cafe\u0301"));
+		expect(createWorkspaceId("caf\u00E9")).toBe("workspace:caf\u00E9");
 	});
 });
