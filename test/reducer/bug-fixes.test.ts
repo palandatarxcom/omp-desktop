@@ -188,3 +188,30 @@ describe("R1: cancellation and child restart mark sessions read-only", () => {
 		expect(state.sessions.s1.readOnly).toBe(false);
 	});
 });
+
+describe("R2: session readOnly depends on source x backendStatus", () => {
+	test("load source with stopped backendStatus is readOnly", () => {
+		let state = reduceGuiState(initialGuiState, { type: "workspace_registered", workspaceId: "w1", cwd: "/repo" });
+		// workspace_registered seeds backendStatus: "stopped".
+		state = reduceGuiState(state, {
+			type: "session_registered",
+			workspaceId: "w1",
+			sessionId: "s1",
+			cwd: "/repo",
+			source: "load",
+		});
+		expect(state.sessions.s1.readOnly).toBe(true);
+	});
+
+	test("new source with stopped backendStatus is NOT readOnly", () => {
+		let state = reduceGuiState(initialGuiState, { type: "workspace_registered", workspaceId: "w1", cwd: "/repo" });
+		state = reduceGuiState(state, {
+			type: "session_registered",
+			workspaceId: "w1",
+			sessionId: "s1",
+			cwd: "/repo",
+			source: "new",
+		});
+		expect(state.sessions.s1.readOnly).toBe(false);
+	});
+});
