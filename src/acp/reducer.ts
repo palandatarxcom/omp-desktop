@@ -74,7 +74,9 @@ export type GuiAction =
 			status: "running" | "exited";
 			code?: number | null;
 	  }
-	| { type: "omp_detected"; path: string; version: string };
+	| { type: "omp_detected"; path: string; version: string }
+	| { type: "left_sidebar_resized"; width: number }
+	| { type: "right_sidebar_resized"; width: number };
 
 export function reduceGuiState(state: GuiState = initialGuiState, action: GuiAction): GuiState {
 	switch (action.type) {
@@ -299,6 +301,10 @@ export function reduceGuiState(state: GuiState = initialGuiState, action: GuiAct
 			return reduceTerminalTabStatus(state, action.workspaceId, action.tabId, action.status, action.code);
 		case "omp_detected":
 			return { ...state, ompDetected: { path: action.path, version: action.version } };
+		case "left_sidebar_resized":
+			return { ...state, editor: { ...state.editor, leftSidebarWidth: action.width } };
+		case "right_sidebar_resized":
+			return { ...state, editor: { ...state.editor, rightSidebarWidth: action.width } };
 		case "acp_frame":
 			return reduceAcpFrame(state, action.workspaceId, action.frame);
 		default: {

@@ -171,6 +171,8 @@ export type EditorState = {
 	dirtyPathsByWorkspace: Record<WorkspaceId, string[]>;
 	changedOnDiskPathsByWorkspace: Record<WorkspaceId, string[]>;
 	lastOpenRejection: { workspaceId: WorkspaceId; path: string; reason: string } | undefined;
+	leftSidebarWidth: number;
+	rightSidebarWidth: number;
 };
 
 export type TerminalTabState = {
@@ -221,6 +223,8 @@ export const initialGuiState: GuiState = {
 		dirtyPathsByWorkspace: {},
 		changedOnDiskPathsByWorkspace: {},
 		lastOpenRejection: undefined,
+		leftSidebarWidth: 280,
+		rightSidebarWidth: 340,
 	},
 	terminal: {
 		open: false,

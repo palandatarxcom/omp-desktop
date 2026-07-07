@@ -3,7 +3,6 @@ import {
 	authenticateWorkspace,
 	closeSession,
 	createSession,
-	forkSession,
 	initializeWorkspace,
 	listSessions,
 	loadSession,
@@ -45,17 +44,10 @@ export async function openWorkspaceFlow(args: {
 	try {
 		await initializeWorkspace(ipc, workspaceId);
 		await authenticateWorkspace(ipc, workspaceId);
-		await refreshSessionsForWorkspace({ workspaceId, cwd, ipc, dispatch });
-		const session = await createSession(ipc, workspaceId, cwd);
-		dispatch({
-			type: "session_registered",
-			workspaceId,
-			sessionId: session.sessionId,
-			cwd,
-			source: "new",
-			configOptions: session.configOptions,
-			modes: session.modes,
-		});
+		// Refresh the historical session list and STOP. Opening a workspace no
+		// longer spawns a new session; the user must explicitly pick a session
+		// (resume/load) or click "+" to create one. Matches the TUI, which also
+		// does not auto-create on workspace entry.
 		await refreshSessionsForWorkspace({ workspaceId, cwd, ipc, dispatch });
 	} catch (error) {
 		await ipc.stopWorkspace(workspaceId);
@@ -97,7 +89,27 @@ export async function refreshSessionsForWorkspace(args: {
 	args.dispatch({ type: "sessions_listed", workspaceId: args.workspaceId, sessions });
 }
 
-export async function loadAndResumeSessionInWorkspace(args: {
+/**
+ * Open a previously listed-but-not-loaded session inside an already-initialized
+ * workspace. This is the user-facing "click a session in the list" action and
+ * fires both wire round-trips in order:
+ *
+ *   1. `session/load` (ACP.md §4) — replays the full session history as a stream
+ *      of `session/update` notifications (`user_message_chunk`, `tool_call`,
+ *      `tool_call_update`, etc.). The reducer (`src/acp/reducer.ts:354-388`,
+ *      `316-430`) turns those into `session.messages` and `session.toolCalls`, so
+ *      the chat pane populates with everything the agent previously produced.
+ *   2. `session/resume` — attaches to the live session and registers it for new
+ *      prompts. Without this second call, the agent has no record of the
+ *      session and `session/prompt` would fail with `Unknown session`.
+ *
+ * The order matters: replay first (fills UI), then attach (makes it writable).
+ * Per the ACP spec, both methods exist; the oh-my-pi agent's `acp-agent.ts:1041
+ * #resumeManagedSession` reuses an already-loaded record if it exists (`if
+ * (existing) { ... return existing; }`), so calling them in this exact order
+ * does not duplicate work.
+ */
+export async function resumeSessionInWorkspace(args: {
 	workspaceId: WorkspaceId;
 	cwd: string;
 	sessionId: SessionId;
@@ -111,6 +123,8 @@ export async function loadAndResumeSessionInWorkspace(args: {
 		cwd: args.cwd,
 		source: "load",
 	});
+	// Round-trip 1: replay history (user_message_chunk / tool_call / etc. arrive
+	// as session/update notifications; the reducer folds them into state).
 	const loaded = await loadSession(args.ipc, args.workspaceId, args.sessionId, args.cwd);
 	args.dispatch({
 		type: "session_config_received",
@@ -118,6 +132,9 @@ export async function loadAndResumeSessionInWorkspace(args: {
 		configOptions: loaded.configOptions,
 		modes: loaded.modes,
 	});
+	// Round-trip 2: attach for new prompts. The agent reuses the existing session
+	// record (acp-agent.ts:1043-1047), so this is effectively an idempotent
+	// attachment that surfaces the same config snapshot as round-trip 1.
 	const resumed = await resumeSession(args.ipc, args.workspaceId, args.sessionId, args.cwd);
 	args.dispatch({
 		type: "session_config_received",
@@ -136,26 +153,5 @@ export async function closeSessionInWorkspace(args: {
 }): Promise<void> {
 	await closeSession(args.ipc, args.workspaceId, args.sessionId);
 	args.dispatch({ type: "session_closed", workspaceId: args.workspaceId, sessionId: args.sessionId });
-	await refreshSessionsForWorkspace(args);
-}
-
-export async function forkSessionInWorkspace(args: {
-	workspaceId: WorkspaceId;
-	cwd: string;
-	sessionId: SessionId;
-	ipc: DesktopIpc;
-	dispatch: React.Dispatch<GuiAction>;
-}): Promise<void> {
-	const result = await forkSession(args.ipc, args.workspaceId, args.sessionId, args.cwd);
-	args.dispatch({
-		type: "session_registered",
-		workspaceId: args.workspaceId,
-		sessionId: result.sessionId,
-		cwd: args.cwd,
-		source: "fork",
-		forkedFrom: args.sessionId,
-		configOptions: result.configOptions,
-		modes: result.modes,
-	});
 	await refreshSessionsForWorkspace(args);
 }

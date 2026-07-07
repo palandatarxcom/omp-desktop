@@ -1,15 +1,15 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import type { GuiState } from "../../acp/types";
+import { formatRelativeTime } from "../../lib/relative-time";
 import { useGuiStore } from "../../store/gui-store";
 import {
 	closeSessionInWorkspace,
 	createSessionInWorkspace,
 	createWorkspaceId,
-	forkSessionInWorkspace,
-	loadAndResumeSessionInWorkspace,
 	openWorkspaceFlow,
 	refreshSessionsForWorkspace,
+	resumeSessionInWorkspace,
 } from "../../store/workspace-flow";
 
 export type WorkspaceTreeSessionRow = {
@@ -53,6 +53,7 @@ export function WorkspaceTree() {
 	const [menuFor, setMenuFor] = useState<string | null>(null);
 	const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 	const [loadingSession, setLoadingSession] = useState<string | null>(null);
+	const [showAllSessions, setShowAllSessions] = useState<Record<string, boolean>>({});
 
 	// Close the popup menu on any outside click so it cannot go stale after the
 	// user clicks elsewhere in the tree or document.
@@ -103,7 +104,7 @@ export function WorkspaceTree() {
 		if (loadingSession === sessionId) return;
 		setLoadingSession(sessionId);
 		try {
-			await loadAndResumeSessionInWorkspace({ workspaceId, cwd, sessionId, ipc, dispatch });
+			await resumeSessionInWorkspace({ workspaceId, cwd, sessionId, ipc, dispatch });
 		} finally {
 			setLoadingSession(null);
 		}
@@ -113,20 +114,32 @@ export function WorkspaceTree() {
 		await closeSessionInWorkspace({ workspaceId, cwd, sessionId, ipc, dispatch });
 	}
 
-	async function forkExistingSession(workspaceId: string, cwd: string, sessionId: string) {
-		await forkSessionInWorkspace({ workspaceId, cwd, sessionId, ipc, dispatch });
-	}
-
 	async function refreshWorkspaceSessions(workspaceId: string, cwd: string) {
 		await refreshSessionsForWorkspace({ workspaceId, cwd, ipc, dispatch });
 	}
 
 	return (
 		<aside className="workspace-tree" aria-label="Workspaces">
-			<div className="sidebar-header">Oh My Pi</div>
-			<button type="button" onClick={openWorkspace}>
-				Open workspace
-			</button>
+			<div className="sidebar-toolbar" role="toolbar" aria-label="Workspace actions">
+				<button
+					type="button"
+					className="sidebar-toolbar-btn"
+					onClick={openWorkspace}
+					title="Open workspace"
+					aria-label="Open workspace"
+				>
+					<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
+						<path
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.6"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.78a1.5 1.5 0 0 1 1.06.44l1.22 1.22a1.5 1.5 0 0 0 1.06.44H19.5A1.5 1.5 0 0 1 21 8.6v8.9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z"
+						/>
+					</svg>
+				</button>
+			</div>
 			{Object.values(state.workspaces).map(workspace => (
 				<section className={`ws-node ${collapsed[workspace.id] ? "collapsed" : ""}`} key={workspace.id}>
 					<div
@@ -150,9 +163,8 @@ export function WorkspaceTree() {
 							{collapsed[workspace.id] ? "▶" : "▼"}
 						</span>
 						<span className="ws-icon">📁</span>
-						<span className="ws-name">{workspace.cwd}</span>
+						<span className="ws-name">{workspace.cwd.split("/").pop() || workspace.cwd}</span>
 						<span className="ws-branch">{workspace.backendStatus}</span>
-						{/* Hover toolbar: + New Session, ⋯ popup menu */}
 						<span className="ws-actions">
 							<button
 								type="button"
@@ -199,35 +211,58 @@ export function WorkspaceTree() {
 					)}
 					{!collapsed[workspace.id] && (
 						<div className="ws-sessions">
-							{buildWorkspaceSessionRows(state, workspace.id).map(row => (
-								<div className="session-row" key={row.sessionId}>
-									<button
-										type="button"
-										className={`session-item ${row.sessionId === workspace.activeSessionId ? "active" : ""} ${loadingSession === row.sessionId ? "loading" : ""}`}
-										disabled={loadingSession === row.sessionId}
-										onClick={() => void selectSession(workspace.id, workspace.cwd, row.sessionId, row.loaded)}
-									>
-										<span className={`session-dot ${row.status}`} />
-										<span className="session-title">{row.title}</span>
-									</button>
-									<button
-										type="button"
-										className="session-action"
-										title="Fork session"
-										onClick={() => void forkExistingSession(workspace.id, workspace.cwd, row.sessionId)}
-									>
-										⎇
-									</button>
-									<button
-										type="button"
-										className="session-action danger"
-										title="Close session"
-										onClick={() => void closeExistingSession(workspace.id, workspace.cwd, row.sessionId)}
-									>
-										×
-									</button>
-								</div>
-							))}
+							{(() => {
+								const allRows = buildWorkspaceSessionRows(state, workspace.id);
+								const showAll = showAllSessions[workspace.id] ?? false;
+								const visibleRows = showAll ? allRows : allRows.slice(0, 5);
+								return (
+									<>
+										{visibleRows.map(row => (
+											<div className="session-row" key={row.sessionId}>
+												<button
+													type="button"
+													className={`session-item ${row.sessionId === workspace.activeSessionId ? "active" : ""} ${loadingSession === row.sessionId ? "loading" : ""}`}
+													disabled={loadingSession === row.sessionId}
+													onClick={() =>
+														void selectSession(workspace.id, workspace.cwd, row.sessionId, row.loaded)
+													}
+												>
+													<span className={`session-dot ${row.status}`} />
+													<span className="session-title">{row.title}</span>
+													{formatRelativeTime(row.updatedAt) ? (
+														<span className="session-updated-at">
+															{formatRelativeTime(row.updatedAt)}
+														</span>
+													) : null}
+												</button>
+												{row.loaded && row.sessionId === workspace.activeSessionId ? (
+													<button
+														type="button"
+														className="session-action danger"
+														title="Remove from list"
+														aria-label={`Remove ${row.title} from list`}
+														onClick={e => {
+															e.stopPropagation();
+															void closeExistingSession(workspace.id, workspace.cwd, row.sessionId);
+														}}
+													>
+														×
+													</button>
+												) : null}
+											</div>
+										))}
+										{allRows.length > 5 && (
+											<button
+												type="button"
+												className="session-toggle"
+												onClick={() => setShowAllSessions(prev => ({ ...prev, [workspace.id]: !showAll }))}
+											>
+												{showAll ? "Show fewer sessions" : `Show ${allRows.length - 5} more sessions`}
+											</button>
+										)}
+									</>
+								);
+							})()}
 						</div>
 					)}
 				</section>

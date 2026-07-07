@@ -41,15 +41,23 @@ export function FirstRunGate({ shell }: { shell: React.ReactNode }) {
 	}
 
 	async function openWorkspace() {
-		const selected = await open({ directory: true, multiple: false });
-		if (typeof selected !== "string") return;
-		// Avoid re-running bootstrap for an already-registered workspace.
-		const existingId = createWorkspaceId(selected);
-		if (state.workspaces[existingId]) {
-			dispatch({ type: "workspace_selected", workspaceId: existingId });
-			return;
+		try {
+			const selected = await open({ directory: true, multiple: false });
+			if (typeof selected !== "string") return;
+			// Avoid re-running bootstrap for an already-registered workspace.
+			const existingId = createWorkspaceId(selected);
+			if (state.workspaces[existingId]) {
+				dispatch({ type: "workspace_selected", workspaceId: existingId });
+				return;
+			}
+			await openWorkspaceFlow({ cwd: selected, ompPath, ipc, dispatch });
+		} catch (error) {
+			console.error("Failed to open workspace:", error);
+			setFirstRun({
+				kind: "workspace_error",
+				message: error instanceof Error ? error.message : "Failed to open workspace",
+			});
 		}
-		await openWorkspaceFlow({ cwd: selected, ompPath, ipc, dispatch });
 	}
 
 	const activeWorkspace = state.activeWorkspaceId ? state.workspaces[state.activeWorkspaceId] : undefined;

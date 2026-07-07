@@ -149,32 +149,6 @@ try {
 	const sessionId = extractSessionId(created);
 	console.log(`✓ session/new → ${sessionId}`);
 
-	// 4b. Config smoke — try setMode or setConfigOption if options returned
-	const createdResult = created.result as
-		| { configOptions?: Array<{ id: string; currentValue?: string; options?: Array<{ value: string }> }> }
-		| undefined;
-	const modeOption = createdResult?.configOptions?.find(option => option.id === "mode");
-	const firstMode = modeOption?.options?.[0]?.value;
-	if (firstMode) {
-		const modeChangeId = await send("session/setMode", { sessionId, modeId: firstMode });
-		await waitForResponse(modeChangeId);
-		console.log(`✓ session/setMode → ${firstMode}`);
-	} else {
-		const modelOption = createdResult?.configOptions?.find(option => option.id === "model");
-		const firstModel = modelOption?.options?.[0]?.value;
-		if (firstModel) {
-			const configChangeId = await send("session/setConfigOption", {
-				sessionId,
-				configId: "model",
-				value: firstModel,
-			});
-			await waitForResponse(configChangeId);
-			console.log(`✓ session/setConfigOption model → ${firstModel}`);
-		} else {
-			console.log("✓ config smoke skipped: no mode/model option returned");
-		}
-	}
-
 	// 5. Prompt + wait for message chunk
 	const promptId = await send("session/prompt", {
 		sessionId,

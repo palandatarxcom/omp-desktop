@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useGuiStore } from "../../store/gui-store";
 import { ChatPane } from "../chat/ChatPane";
 import { EditorPanel } from "../editor/EditorPanel";
@@ -29,12 +29,65 @@ function useGlobalPanelShortcuts() {
 	}, [dispatch]);
 }
 
+const MIN_LEFT = 200;
+const MAX_LEFT = 500;
+const MIN_RIGHT = 240;
+const MAX_RIGHT = 500;
+
+function ResizeHandle({ side, onResize }: { side: "left" | "right"; onResize: (delta: number) => void }) {
+	const startX = useRef(0);
+	const dragging = useRef(false);
+	return (
+		<div
+			className={`sidebar-resize-handle sidebar-resize-handle-${side}`}
+			onPointerDown={e => {
+				dragging.current = true;
+				startX.current = e.clientX;
+				e.currentTarget.setPointerCapture(e.pointerId);
+			}}
+			onPointerMove={e => {
+				if (!dragging.current) return;
+				const delta = e.clientX - startX.current;
+				startX.current = e.clientX;
+				onResize(side === "left" ? delta : -delta);
+			}}
+			onPointerUp={e => {
+				dragging.current = false;
+				e.currentTarget.releasePointerCapture(e.pointerId);
+			}}
+		/>
+	);
+}
+
 function DesktopShell() {
 	useGlobalPanelShortcuts();
+	const { state, dispatch } = useGuiStore();
+	const leftOpen = state.leftSidebarOpen;
+	const rightOpen = state.rightSidebarOpen;
+	const leftWidth = state.editor.leftSidebarWidth ?? 280;
+	const rightWidth = state.editor.rightSidebarWidth ?? 340;
+
+	const shellClass = `desktop-shell${!leftOpen ? " left-closed" : ""}${!rightOpen ? " right-closed" : ""}`;
+
 	return (
-		<div className="desktop-shell">
+		<div
+			className={shellClass}
+			style={
+				{
+					"--left-w": `${leftWidth}px`,
+					"--right-w": `${rightWidth}px`,
+				} as React.CSSProperties
+			}
+		>
 			<TopToolbar />
 			<WorkspaceTree />
+			<ResizeHandle
+				side="left"
+				onResize={delta => {
+					const next = Math.min(MAX_LEFT, Math.max(MIN_LEFT, leftWidth + delta));
+					dispatch({ type: "left_sidebar_resized", width: next });
+				}}
+			/>
 			<main className="center-workbench" aria-label="Agent workspace">
 				<div className="center-top-region">
 					<div className="chat-region">
@@ -44,6 +97,13 @@ function DesktopShell() {
 				</div>
 				<TerminalPanel />
 			</main>
+			<ResizeHandle
+				side="right"
+				onResize={delta => {
+					const next = Math.min(MAX_RIGHT, Math.max(MIN_RIGHT, rightWidth + delta));
+					dispatch({ type: "right_sidebar_resized", width: next });
+				}}
+			/>
 			<RightSidebar />
 			<PermissionDialog />
 		</div>
