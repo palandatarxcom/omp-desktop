@@ -137,6 +137,8 @@ The Rust backend owns native and process concerns:
 - Own local GUI terminal PTYs when the editor-terminal addendum is in scope: spawn, resize, input, output eventing, bounded buffering, and cleanup on workspace close or app exit.
 - Avoid advertising ACP terminal/file capabilities for GUI affordances unless buffer reconciliation and permission semantics are explicitly designed.
 
+**Tauri plugin registration.** Workspace selection (`Open workspace` in the first-run screen and re-open from the left sidebar), and the manual `omp` binary picker in first-run, are native OS dialogs and require the `tauri-plugin-dialog` plugin. External URL opens (e.g. opening agent-suggested links in the system browser) use `tauri-plugin-opener`. Both are registered with `.plugin(...)` calls on `tauri::Builder` in `src-tauri/src/lib.rs` **before** `manage` and `invoke_handler`, so that their permission ACL entries (`dialog:default`, `opener:default`) in `src-tauri/capabilities/default.json` are honored when the frontend invokes them. Without plugin registration, calls like `import { open } from "@tauri-apps/plugin-dialog"` succeed in TypeScript but the native picker window never opens — the runtime emits a "plugin not found" error. First-run gates must assume dialog plumbing is wired before they attempt `openWorkspace()` or `selectBinary()`.
+
 ### Agent Backend
 
 The existing Bun/TypeScript agent owns model calls, sessions, tools, MCP, LSP, skills, slash commands, extension runtime, plan mode, and persistence. The GUI must not duplicate these behaviors.
@@ -242,18 +244,26 @@ Target desktop shape:
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Top Toolbar:  [«] session/ws  ·  ACP status    Context Ring  Usage  MCP  Term  [»] │
-├───────────────┬───────────────────────────────────────────────┬──────────────┤
-│ Left sidebar  │ Center pane stack                             │ Right tabs   │
-│               │                                               │              │
-│ ▼ Workspace A │ Pane 1: Agent chat                            │ Git          │
-│   · Session 1 │   ┌─────────────────────────────────┐         │  branch/sync │
-│   · Session 2 │   │ Transcript (messages, tools)    │         │  staged      │
-│ ▶ Workspace B │   │                                 │         │  changes     │
-│               │   ├─────────────────────────────────┤         │  commit area │
-│               │   │ mode│model│think    hints  [↑/■]│         │ Files tree   │
-│ omp 16.3.4    │   └─────────────────────────────────┘         │              │
-└───────────────┴───────────────────────────────────────────────┴──────────────┘
+├────────┬──────────────────────────────────────────────┬─────────────────────┤
+│ Left   │ Center pane stack                            │ Right               │
+│ sidebar│                                              │ tabs                │
+│ (resize│                                              │ (resize             │
+│ 200–   │                                              │ 240–                │
+│ 500px) │ Pane 1: Agent chat                            │ 500px)              │
+│ ┌──┐   │   ┌─────────────────────────────────┐         │                     │
+│ │📂│   │   │ Transcript (messages, tools)    │         │ Git                 │
+│ └──┘   │   │                                 │         │  branch/sync        │
+│ ▼ omp  │   ├─────────────────────────────────┤         │  staged             │
+│  ⏱ 15h│   │ mode│model│think    hints  [↑/■]│         │  changes            │
+│  Sessi…│   └─────────────────────────────────┘         │  commit area        │
+│  Show  │   Terminal panel (dock)                       │                     │
+│  3 mor…│                                              │                     │
+│ omp v… │                                              │                     │
+└────────┴──────────────────────────────────────────────┴─────────────────────┘
+             ▲ 4px resize handle (hover: accent blue) ▲
 ```
+
+Inside the left sidebar, the very first row is a **toolbar** of icon buttons left-aligned in a flex row (`gap: 6px`). The first button is **Open workspace** — a folder glyph (Lucide-style folder-open path rendered as inline SVG, 14×14) wrapped in a 28×28 px icon button with `title` and `aria-label="Open workspace"`. Future workspace actions (e.g. Refresh all, Manage workspaces) sit beside it in the same row; the layout reserves space without stretching.
 
 ### Top Toolbar
 
@@ -265,20 +275,39 @@ Right cluster (observability + panel toggles):
 
 - **Context usage ring**: SVG circular progress showing current-context tokens / model context limit, color-coded by fill ratio (green/amber/red). Clicking opens the context overview. Pattern: OpenChamber `ContextUsageDisplay`.
 - **Usage**: current model name + rate-limit/quota popover. Pattern: OpenChamber `DesktopServicesMenu` usage tab.
-- **MCP**: chain-link icon with status dot (green=all connected, amber=needs auth, red=failed). Clicking opens MCP server list with per-server connect/disconnect toggles. Pattern: OpenChamber `McpDropdownContent`.
 - **Terminal panel toggle**: opens/closes the bottom terminal dock. Pattern: OpenChamber `terminal-box` button + `toggleBottomTerminal`.
 - **Right-sidebar toggle button**: opens/closes the right sidebar.
-
 ### Left Sidebar
 
 Use the OpenChamber `Sidebar` and `SessionSidebar` layout pattern as workspace-first navigation. Each workspace is a collapsible tree node; its sessions nest underneath with indentation. Forked or child sessions indent one level deeper.
 
+**Workspace name display.** Each workspace row's `cwd` is rendered as its **basename only** (last `/`-separated component, with an empty-basename guard that falls back to the full path). The full cwd remains the canonical key in `WorkspaceState.cwd` and is available on hover/tooltip. This keeps long-workspace paths short in the tree without losing identity.
+
+**Resize and hide sidebars.** The left and right sidebars are resizable columns of the desktop-shell grid:
+
+- A **4 px resize handle** sits between the left sidebar and the center workbench, and another between the center workbench and the right sidebar. Drag is implemented with `setPointerCapture` + `pointermove`. During drag the handle fills with the accent blue `#388bfd`; at rest the handle is transparent.
+- Widths are persisted to `GuiState`: `editor.leftSidebarWidth` (default 280 px, clamp 200–500 px) and `editor.rightSidebarWidth` (default 340 px, clamp 240–500 px). Reducer actions: `left_sidebar_resized { width: number }`, `right_sidebar_resized { width: number }`.
+**Session list pagination and relative timestamps.** When a workspace has more than 5 listed sessions, only the 5 most recently updated rows render by default. A `Show N more sessions` link beneath the list expands the full set; the label flips to `Show fewer sessions` when expanded. The expanded/collapsed state is per-workspace, local to `WorkspaceTree.tsx` (not persisted in `GuiState`), and resets when the workspace is closed.
+
+Each session row renders a small right-aligned **last-active** timestamp (`<span class="session-updated-at">`) inside the session button. The formatter is `formatRelativeTime` (`src/lib/relative-time.ts`) and matches the openchamber `AgentManagerSidebar` rule with an explicit `ago` suffix so it reads as a past time rather than a future schedule:
+
+- `< 1 minute` → `just now`
+- `< 60 minutes` → `Xm ago`
+- `18h ago`
+- `≥ 24 hours` → `2d ago`
+
+Missing or unparseable timestamps render no span (the column simply does not appear for that row).
+
+**Per-row remove action.** The `×` button is rendered only on the **active** session (`row.sessionId === workspace.activeSessionId && row.loaded`). When the user selects a different session, the previously-active session's `×` button is hidden automatically. The action title and `aria-label` are `Remove ${row.title} from list`. The wire call is `session/close` followed by a `refreshSessionsForWorkspace`; the closed session drops out of the next `sessions_listed` snapshot because the reducer's `closeSessionState` (`src/acp/reducer.ts`) filters `availableSessions` by session id and `refreshSessionsForWorkspace` dispatches a fresh list (`src/store/workspace-flow.ts:closeSessionInWorkspace`). Listed-but-not-loaded historical sessions never show the `×` button — `session/close` requires the session to be in reducer state (`row.loaded === true`).
+
+**No fork affordance.** The prototype does not surface the ACP `unstable/forkSession` method anywhere in the GUI. The popup menu under `⋯` lists only `Refresh sessions` and `Close Project`; session rows render only the active-session `×` and no `⎇`. `forkSession` remains exported by `src/acp/session-client.ts` for future use, but the workspace-flow layer deliberately does not call it.
+The top toolbar's `«` and `»` buttons toggle `leftSidebarOpen` and `rightSidebarOpen`. The desktop shell applies `left-closed` and `right-closed` modifier classes that collapse the hidden column to 0 px and `display: none` its child panel plus the corresponding resize handle. Transition is the same 150 ms column resize. Both toggle buttons are real `<button type="button">` elements reachable by keyboard focus order and styled with `:focus-visible`.
 Clicking a workspace row toggles its sessions subtree (chevron rotation animation). The active session is highlighted with a left-border accent and primary-tinted background.
 
 Each workspace row shows a **hover toolbar** (opacity-fade-in) with:
 
-- `+` (New Session): creates a new session in this workspace.
-- `⋯` (More): opens a popup menu with **Rename** and **Close Project** items.
+- `+` (New Session): calls `createSessionInWorkspace` and registers the returned session id as the workspace's active session.
+- `⋯` (More): opens a popup menu with **Refresh sessions** (calls `refreshSessionsForWorkspace`) and **Close Project** items. **Rename** is not exposed in v1.
 
 A `Tasks` entry, if present, is an activity summary only, not a subagent dashboard. The footer shows the detected `omp` version and binary path.
 
@@ -551,7 +580,7 @@ The prototype succeeds when:
 2. The backend launches the selected external or bundled `omp acp`.
 3. The GUI sends its supported ACP `protocolVersion` during initialize and proceeds only when the agent returns a supported version.
 4. The GUI initializes and authenticates through ACP after version compatibility is confirmed.
-5. The GUI creates a session for a selected workspace.
+5. **Opening a workspace does not auto-create a session.** After init + authenticate, `openWorkspaceFlow` only refreshes the historical session list via `refreshSessionsForWorkspace`. The user must explicitly click `+` (calls `createSessionInWorkspace`) or click a historical session row (calls `session/load` + `session/resume` via `resumeSessionInWorkspace`). This matches the TUI, which also does not auto-create on workspace entry.
 6. The user sends a prompt.
 7. Assistant output streams into the transcript.
 8. A fixture-backed or deterministic tool card renders start arguments, an in-progress update when emitted, and a final completed or failed result.
