@@ -176,7 +176,7 @@ Use these phases unless the task is truly trivial:
 5. **Review and cleanup**
    - Remove dead code, placeholders, and unused abstractions.
    - Update `ARCHITECTURE.md` when module ownership, runtime boundaries, command surfaces, security invariants, process lifecycle, or test ownership changes.
-   - Pre-commit hook runs `lint-staged` (`biome check --write --unsafe` on TS/TSX/JS/JSX, `rustfmt` on `.rs`). Ensure affected files pass before commit.
+   - Pre-commit hook (`.husky/pre-commit`) runs a staged-files pipeline modeled on the `lint:fix → format:fix → check` flow: `biome lint --staged --write --unsafe` → `biome format --staged --write` (plus `rustfmt --edition 2024` on staged `.rs`) → `biome check --staged`. Each write step re-stages its fixes. It operates only on staged files; whole-project type-checking stays in `bun run check` / CI. Ensure affected files pass before commit.
 
 ### Worktree Rule
 

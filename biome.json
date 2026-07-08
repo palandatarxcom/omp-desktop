@@ -30,6 +30,6 @@
 			"arrowParentheses": "asNeeded"
 		}
 	},
-	"files": { "includes": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "scripts/**/*.ts", "*.ts"] },
+	"files": { "includes": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.js", "src/**/*.jsx", "test/**/*.ts", "test/**/*.js", "scripts/**/*.ts", "scripts/**/*.js", "*.ts", "*.js"] },
 	"assist": { "actions": { "source": { "organizeImports": "on" } } }
 }
